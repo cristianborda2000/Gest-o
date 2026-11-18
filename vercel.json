@@ -74,6 +74,9 @@
     },
     "api/project-access.js": {
       "maxDuration": 60
+    },
+    "api/project-receipt.js": {
+      "includeFiles": "node_modules/pdfkit/js/standard-fonts/**/*.cjs"
     }
   },
   "rewrites": [
