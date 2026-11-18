@@ -4,6 +4,17 @@ const F = require("../app/assets/js/ceo-finance.js");
 
 const september = { from: "2026-09-01", to: "2026-09-30" };
 const blank = () => ({ financeiro: [], investimentos: [], clientes: [{ id: "client-1", nome: "Cliente existente" }] });
+
+test('project installments retain authoritative cents and require payment edits at their source', () => {
+  const target = blank();
+  const row = { id: 'project:fixture:entry', source: 'project', nome: 'Implementação', valorCentavos: 4503599627370495, valor: 45035996273704.95, tipo: 'Entrada', status: 'Pendente' };
+  target.financeiro.push(row);
+  assert.equal(F.amountCents(row), 4503599627370495);
+  assert.equal(F.formatMoney(9007199254740991).replace(/\s/g, ''), 'R$90.071.992.547.409,91');
+  assert.throws(() => F.settleMovement(target, row.id, '2026-11-18'), /Projetos/);
+  assert.throws(() => F.removeMovement(target, row.id), /Projetos/);
+  assert.equal(row.status, 'Pendente');
+});
 const movement = overrides => ({ nome: "Serviço", categoria: "Receita", tipo: "Entrada", valorCentavos: 10001, data: "2026-09-20", prazo: "2026-09-25", status: "Pago", pagoEm: "2026-09-26", ...overrides });
 const investment = overrides => ({ nome: "Equipamento", categoria: "Equipamentos", valorCentavos: 120099, data: "2026-09-10", objetivo: "Melhorar produção", status: "Realizado", geraSaida: true, observacoes: "Registro de teste", movementId: "", ...overrides });
 

@@ -24,7 +24,12 @@
   const uid = () => global.crypto?.randomUUID?.() || `finance-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const today = () => typeof ZamaTime !== "undefined" ? ZamaTime.today() : new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const current = () => state;
-  const formatMoney = cents => money.format(Number(cents || 0) / 100);
+  const formatMoney = cents => {
+    const value = Number(cents || 0);
+    if (!Number.isSafeInteger(value)) return money.format(value / 100);
+    const exact = BigInt(Math.abs(value));
+    return `${value < 0 ? '-' : ''}R$\u00a0${new Intl.NumberFormat('pt-BR').format(exact / 100n)},${String(exact % 100n).padStart(2, '0')}`;
+  };
   const dateLabel = value => /^\d{4}-\d{2}-\d{2}$/.test(text(value)) ? value.split("-").reverse().join("/") : "Sem data";
 
   function cents(value) {
@@ -41,6 +46,7 @@
   function amountCents(row) {
     // Legacy screens still write `valor`, so it is authoritative when available.
     const storedCents = typeof row.valorCentavos === "number" || typeof row.valorCentavos === "string" ? Number(row.valorCentavos) : NaN;
+    if (row.source === 'project' && Number.isSafeInteger(storedCents)) return Math.abs(storedCents);
     return Math.abs(row.valor !== undefined && row.valor !== null ? cents(row.valor) : Number.isSafeInteger(storedCents) ? storedCents : 0);
   }
   function direction(row) {
@@ -172,6 +178,7 @@
     if (!validDate(paidOn)) throw new Error("Informe a data do recebimento ou pagamento.");
     const row = (target.financeiro || []).find(item => item.id === id);
     if (!row) throw new Error("Esta movimentação não está mais disponível.");
+    if (row.source === 'project') throw new Error('Registre o recebimento na aba Projetos para gerar o recibo.');
     if (row.investmentId || row.monthlyId) throw new Error("Registre a liquidação no módulo de origem.");
     if (isCancelled(row)) throw new Error("Reabra o lançamento cancelado antes de registrar a baixa.");
     if (isSettled(row)) return row;
@@ -183,6 +190,7 @@
     normalize(target);
     validateMovement(input);
     const existing = target.financeiro.find(row => row.id === id);
+    if (existing?.source === 'project') throw new Error('Edite esta parcela na aba Projetos.');
     if (id && !existing) throw new Error("Esta movimentação não está mais disponível. Atualize a página.");
     if (existing?.investmentId) throw new Error("Edite esta saída no investimento vinculado.");
     if (existing?.monthlyId) throw new Error("Este recebimento pertence ao histórico de mensalidades, módulo desativado. O vínculo foi preservado.");
@@ -262,6 +270,7 @@
 
   function removeMovement(target, id) {
     const record = target.financeiro.find(row => row.id === id);
+    if (record?.source === 'project') throw new Error('Gerencie esta parcela na aba Projetos para preservar os recibos.');
     if (record?.investmentId || record?.monthlyId) throw new Error("Exclua o registro na origem para manter os vínculos do sistema.");
     if (record?.fixedExpenseId) throw new Error("Cancele esta parcela para preservar a competência e impedir a geração em duplicidade.");
     target.financeiro = target.financeiro.filter(row => row.id !== id);
@@ -633,6 +642,7 @@
   function openSettlement(id) {
     const row = current().financeiro.find(item => item.id === id);
     if (!row) return;
+    if (row.source === 'project') return projectMovementDialog();
     return dialog(direction(row) === "Entrada" ? "Registrar recebimento" : "Registrar pagamento", `<p><strong>${safe(row.nome)}</strong> · ${formatMoney(amountCents(row))}</p>${field("Data do recebimento / pagamento", dateInput("pagoEm", today()))}`, "Confirmar baixa", values => ceoCommit(draft => settleMovement(draft, id, values.pagoEm), "Baixa registrada."));
   }
 
@@ -676,9 +686,13 @@
   function monthlyDialog() {
     return dialog("Recebimento histórico", "<p>Este recebimento pertence ao histórico de mensalidades. O módulo foi desativado e o valor original foi preservado. O backup permite exportar este registro.</p>", "Entendi", () => true);
   }
+  function projectMovementDialog() {
+    return dialog('Parcela de projeto', '<p>Este recebimento acompanha um projeto. Abra <strong>Projetos → Pagamentos</strong> para registrar o pagamento e baixar o recibo. Os valores são atualizados automaticamente no Financeiro.</p>', 'Entendi', () => true);
+  }
   function deleteMovementUI(id) {
     const row = current().financeiro.find(item => item.id === id);
     if (!row) return;
+    if (row.source === 'project') return projectMovementDialog();
     if (row.investmentId) return openInvestment(row.investmentId);
     if (row.monthlyId) return monthlyDialog();
     if (row.fixedExpenseId) return dialog("Cancelar parcela?", `<p>A parcela de ${safe(monthLabel(row.competencia))} será cancelada e mantida no histórico. Ela não será gerada novamente. As próximas competências continuam conforme o cadastro.</p>`, "Confirmar cancelamento", () => ceoCommit(draft => {
@@ -690,6 +704,7 @@
   }
   function openMovement(id) {
     const row = current().financeiro.find(item => item.id === id);
+    if (row?.source === 'project') return projectMovementDialog();
     if (row?.investmentId) return openInvestment(row.investmentId);
     if (row?.monthlyId) return monthlyDialog();
     const data = { tipo: "Entrada", categoria: "Receita", data: row?.data || row?.prazo || today(), prazo: today(), status: "Pendente", ...row };

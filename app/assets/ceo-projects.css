@@ -410,6 +410,33 @@
 .ceo-project-access-preview { min-width:0; margin:12px 0; padding:12px; border:1px solid var(--line); border-radius:9px; background:var(--surface-2); }
 .ceo-project-access-preview h4 { margin:0 0 10px; font-size:14px; font-weight:600; }
 .ceo-project-access-preview dl { display:grid; gap:10px; margin:0 0 12px; }
+.ceo-project-payments { display:grid; gap:20px; min-width:0; }
+.ceo-project-payment-heading { display:flex; flex-wrap:wrap; align-items:start; justify-content:space-between; gap:16px; }
+.ceo-project-payment-heading h3 { margin:6px 0; }
+.ceo-project-payment-heading p { margin:0; color:var(--muted); line-height:1.6; }
+.ceo-project-payment-heading > strong { font-size:24px; white-space:nowrap; }
+.ceo-project-payment-heading > strong small { display:block; margin-top:4px; color:var(--muted); font-size:12px; font-weight:400; }
+.ceo-project-payment-totals { display:flex; flex-wrap:wrap; gap:16px 32px; padding:16px; border:1px solid var(--line); background:var(--soft); border-radius:10px; }
+.ceo-project-payment-totals span { display:grid; gap:5px; color:var(--muted); font-size:13px; }
+.ceo-project-payment-totals strong { color:var(--text); font-size:18px; }
+.ceo-project-installments { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.ceo-project-installment { min-width:0; padding:18px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+.ceo-project-installment-title { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; }
+.ceo-project-installment-title h4 { margin:0; font-size:14px; }
+.ceo-project-installment-title > span { padding:5px 8px; background:#fff2d9; color:#765318; border-radius:20px; font-size:12px; }
+.ceo-project-installment.is-paid .ceo-project-installment-title > span { background:#e4f3e9; color:#245d38; }
+.ceo-project-installment-amount { display:block; margin-top:20px; font-size:24px; }
+.ceo-project-installment p { color:var(--muted); font-size:13px; line-height:1.7; }
+.ceo-project-installment > .ceo-button { width:100%; min-height:44px; margin-top:8px; white-space:normal; }
+.ceo-project-payment-form { display:grid; gap:14px; margin-top:18px; padding-top:18px; border-top:1px solid var(--line); }
+.ceo-project-payment-form[hidden] { display:none; }
+.ceo-project-payment-form input,.ceo-project-payment-form select { min-height:44px; width:100%; min-width:0; }
+.ceo-project-payment-form > div { display:flex; flex-wrap:wrap; gap:8px; }
+.ceo-project-payment-form .ceo-button { min-height:44px; white-space:normal; }
+.ceo-project-payment-feedback { margin:0; color:var(--muted); font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+.ceo-project-payment-feedback.is-error { color:#a03535; }
+.ceo-project-detail-tabs:has([data-detail-tab="payments"]) { grid-template-columns:repeat(4,minmax(0,1fr)); }
+@media(max-width:720px) { .ceo-project-installments { grid-template-columns:1fr; } .ceo-project-installment { padding:14px; } .ceo-project-detail-tabs:has([data-detail-tab="payments"]) { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 .ceo-project-access-preview dt { margin-bottom:3px; color:var(--muted); font-size:13px; }
 .ceo-project-access-preview dd { margin:0; font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
 .ceo-project-access-preview .ceo-button { width:100%; min-height:44px; white-space:normal; }

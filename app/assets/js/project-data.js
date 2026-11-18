@@ -8,7 +8,7 @@
   const metadataFields = Object.freeze([
     'id', 'title', 'client_name', 'company_name', 'client_email', 'client_phone',
     'access_url', 'responsible_email', 'responsible_name', 'status', 'due_date',
-    'notes', 'created_at', 'updated_at'
+    'notes', 'created_at', 'updated_at', 'completed_at'
   ]);
   const processFields = Object.freeze(['description', 'responsible_name', 'due_date', 'status']);
 
@@ -38,6 +38,10 @@
     metadataFields.forEach(key => { record[key] = text(source[key]); });
     record.revision = Number(source.revision || 0);
     record.has_password = Boolean(source.has_password);
+    if (Object.hasOwn(source, 'implementation_total_cents')) {
+      record.implementation_total_cents = source.implementation_total_cents === null ? null : Number(source.implementation_total_cents);
+      record.balance_due_date = text(source.balance_due_date);
+    }
     record.production_lists = productionLists(source);
     if (!Object.hasOwn(statuses, record.status)) record.status = 'planning';
     return record;
@@ -82,6 +86,31 @@
     return brazil ? `+55 (${brazil[1]}) ${brazil[2]}-${brazil[3]}` : `+${phone}`;
   }
 
+  function implementationLists(makeId) {
+    return [{ id: makeId(), title: 'Implementação ZAMA', steps: [
+      'Entrar em contato com o cliente', 'Criar loja na ZAMA', 'Cadastrar produtos',
+      'Identidade visual e banners', 'Instalação e configuração das impressoras'
+    ].map(label => ({ id: makeId(), label, done: false })) }];
+  }
+
+  function moneyCents(value) {
+    const raw = text(value).trim();
+    let normalized;
+    if (/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(raw)) normalized = raw.replace(/\./g, '').replace(',', '.');
+    else if (/^\d+\.\d{1,2}$/.test(raw)) normalized = raw;
+    else throw new Error('Informe um valor válido em reais, com até duas casas decimais.');
+    const [whole, fraction = ''] = normalized.split('.');
+    const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
+    if (cents < 2n || cents > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Informe um valor válido de pelo menos R$ 0,02.');
+    return Number(cents);
+  }
+
+  function moneyLabel(cents) {
+    if (cents === null || cents === '' || !Number.isSafeInteger(Number(cents))) return 'Não definido';
+    const value = BigInt(Number(cents)), magnitude = value < 0n ? -value : value;
+    return `${value < 0n ? '-' : ''}R$\u00a0${new Intl.NumberFormat('pt-BR').format(magnitude / 100n)},${String(magnitude % 100n).padStart(2, '0')}`;
+  }
+
   function friendly(error) {
     const value = `${error?.code || ''} ${error?.message || ''}`;
     const inviteMessages = ['Confirme seu e-mail antes de convidar pessoas.', 'Você já é o proprietário desta empresa.', 'Salve os dados da sua empresa antes de gerar um convite.', 'Limite de convites atingido. Tente novamente mais tarde.', 'Convite inválido.'];
@@ -92,11 +121,17 @@
     if (/PROJECT_INVALID_PHONE|PROJECT_INVALID_FIELD: client_phone/.test(value)) return 'Confira o WhatsApp do cliente. Informe o DDD e o número; para outro país, use + e o código do país.';
     if (/PROJECT_INVALID_PROCESS_LINKS/.test(value)) return 'Confira os links de arquivos dos processos. Use até 20 links por processo, começando com https:// ou http://.';
     if (/PROJECT_INVALID_PROCESS/.test(value)) return 'Confira a descrição, o responsável e o andamento de cada processo antes de salvar.';
+    if (/PROJECT_PAYMENT_ALREADY|PROJECT_PAYMENT_CONFLICT/.test(value)) return 'Esta parcela já possui um recebimento. Atualize o projeto para consultar o recibo existente.';
+    if (/PROJECT_COMMERCIAL_LOCKED|PROJECT_TERMS_LOCKED|PROJECT_AMOUNT_LOCKED/.test(value)) return 'O valor do serviço não pode ser alterado depois de um recebimento. Os recibos já emitidos ficam preservados.';
+    if (/PROJECT_CLIENT_REQUIRED/.test(value)) return 'Informe o nome da empresa, o e-mail e o número de contato do cliente.';
+    if (/PROJECT_PAYMENT_AMOUNT_MISMATCH/.test(value)) return 'O valor desta parcela mudou. Atualize o projeto antes de registrar o recebimento.';
+    if (/PROJECT_ENTRY_REQUIRED/.test(value)) return 'Registre primeiro o recebimento dos 50% de entrada.';
+    if (/PROJECT_INVALID_COMMERCIAL|PROJECT_INVALID_AMOUNT|PROJECT_INVALID_PAYMENT|PROJECT_INVALID_DATE|PROJECT_INVALID_TERMS/.test(value)) return 'Confira o valor combinado e as datas do pagamento antes de salvar.';
     if (/22023|PROJECT_INVALID/.test(value)) return 'Confira os campos e as etapas do projeto antes de salvar. Use um e-mail válido e preencha o nome do cliente e o título.';
     return 'Não foi possível concluir a operação. Verifique sua conexão e tente novamente.';
   }
 
-  const api = Object.freeze({ statuses, processStatuses, productionLists, metadata, progress, safeUrl, storedPhone, normalizePhone, phoneLabel, friendly });
+  const api = Object.freeze({ statuses, processStatuses, productionLists, metadata, progress, safeUrl, storedPhone, normalizePhone, phoneLabel, implementationLists, moneyCents, moneyLabel, friendly });
   root.ZamaProjectData = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

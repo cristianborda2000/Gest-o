@@ -1,7 +1,7 @@
 /* Projects live in their own permission-checked database, never in the app backup. */
 (function (root) {
   'use strict';
-  const { statuses, processStatuses, productionLists, metadata, progress, safeUrl, storedPhone, normalizePhone, phoneLabel, friendly } = root.ZamaProjectData;
+  const { statuses, processStatuses, productionLists, metadata, progress, safeUrl, storedPhone, normalizePhone, phoneLabel, implementationLists, moneyCents, moneyLabel, friendly } = root.ZamaProjectData;
   const text = value => String(value ?? '');
   const esc = value => text(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const fold = value => text(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -24,7 +24,7 @@
   let container = null, activeDialog = null, rows = [], loaded = false, loading = false;
   let generation = 0, requestSequence = 0, activeOwner = null, activeAccount = null, activeRole = null;
   let errorMessage = '', notice = '', secretSequence = 0, secretTimer = null, planningAvailable = false;
-  let collaborationAvailable = false, phoneAvailable = false, processesAvailable = false;
+  let collaborationAvailable = false, phoneAvailable = false, processesAvailable = false, commercialAvailable = false;
   const pendingChanges = new Map(), expandedLists = new Map(), expandedProjects = new Map();
   const filters = { search: '', status: '', priority: 'all', order: 'priority' };
   const summary = row => root.ZamaProjectPlanning.summarize(row, today());
@@ -70,7 +70,7 @@
   function reset() {
     const previous = container;
     leave(); pendingChanges.clear(); rows = []; loaded = false; activeOwner = activeAccount = activeRole = null;
-    filters.search = filters.status = ''; filters.priority = 'all'; filters.order = 'priority'; planningAvailable = collaborationAvailable = phoneAvailable = processesAvailable = false; errorMessage = notice = '';
+    filters.search = filters.status = ''; filters.priority = 'all'; filters.order = 'priority'; planningAvailable = collaborationAvailable = phoneAvailable = processesAvailable = commercialAvailable = false; errorMessage = notice = '';
     previous?.replaceChildren();
   }
   function newDialog(title, markup) {
@@ -207,6 +207,8 @@
         details.innerHTML=detailTracks(row);
         const overview=activeDialog.querySelector('[data-detail-overview]');
         if(overview) overview.innerHTML=projectOverview(row);
+        const status = activeDialog.querySelector('.ceo-project-detail-meta .ceo-project-status');
+        if (status) { status.className = `ceo-project-status is-${row.status}`; status.innerHTML = `<i></i>${statuses[row.status]}`; }
       }
       const edit=activeDialog.querySelector('[data-project-edit]'); if(edit) edit.disabled=pendingChanges.has(detailId);
       const message=activeDialog.querySelector('[data-quick-feedback]'); if(message) message.textContent=pendingChanges.has(detailId)?'Salvando alterações…':notice;
@@ -293,6 +295,11 @@
       catch (error) { if (!['PGRST202','42883'].includes(error?.code)) throw error; }
       if (!current(ticket) || sequence !== requestSequence) return;
       processesAvailable = processCapability?.process_details === true;
+      let commercialCapability;
+      try { commercialCapability = await rpc('zama_project_commercial_capabilities', { p_owner: ticket.owner }); }
+      catch (error) { if (!['PGRST202','42883'].includes(error?.code)) throw error; }
+      if (!current(ticket) || sequence !== requestSequence) return;
+      commercialAvailable = commercialCapability?.enabled === true;
       rows = result.map(metadata).sort((a, b) => b.updated_at.localeCompare(a.updated_at)); loaded = true;
     } catch (error) {
       if (!current(ticket) || sequence !== requestSequence) return;
@@ -564,7 +571,7 @@
     const row = rows.find(item => item.id === id); if (!row) return;
     const ticket = capture(), url = safeUrl(row.access_url);
     const initialTab = focusAccess ? 'access' : 'summary';
-    const tabs = [['summary', 'Resumo'], ['processes', 'Processos'], ['access', 'Acessos']];
+    const tabs = [['summary', 'Resumo'], ['processes', 'Processos'], ['access', 'Acessos'], ...(isOwner() && commercialAvailable ? [['payments', 'Pagamentos']] : [])];
     const panel = name => `class="ceo-project-detail-panel" role="tabpanel" id="project-panel-${name}" aria-labelledby="project-tab-${name}" tabindex="0" ${name === initialTab ? '' : 'hidden'}`;
     const dialog = newDialog(row.title, `<div class="ceo-project-detail-meta"><span class="ceo-project-status is-${row.status}"><i></i>${statuses[row.status]}</span><span>Prazo: ${dateLabel(row.due_date)}</span></div>
       <div class="ceo-project-detail-tabs" role="tablist" aria-label="Informações do projeto">${tabs.map(([name, label]) => `<button type="button" class="ceo-project-detail-tab" role="tab" id="project-tab-${name}" data-detail-tab="${name}" aria-controls="project-panel-${name}" aria-selected="${name === initialTab}" tabindex="${name === initialTab ? 0 : -1}">${label}</button>`).join('')}</div>
@@ -583,8 +590,22 @@
       <div class="ceo-project-secret"><label class="ceo-field">Senha<input type="password" readonly data-private-value aria-label="Senha do cliente" placeholder="${row.has_password ? '••••••••••••' : 'Não cadastrada'}" autocomplete="off"></label>${row.has_password && canReveal(row) ? '<button class="ceo-button" type="button" data-reveal aria-pressed="false">Mostrar senha</button>' : ''}</div><p class="ceo-project-secret-note">A senha é reservada ao administrador e ao responsável atribuído, e é ocultada ao sair desta aba.</p></section>
       ${isOwner() && row.responsible_email ? `<section class="ceo-project-invite"><h3>Acesso do responsável</h3><p>Crie ou gerencie o acesso de <strong>${esc(row.responsible_email)}</strong> aos projetos desta empresa.</p><button type="button" class="ceo-button" data-project-invite>Gerenciar acesso do responsável</button></section>` : ''}
       </section>
-      <p class="ceo-form-error" data-dialog-error role="alert" hidden></p><footer class="ceo-project-dialog-footer">${isOwner() ? '<button type="button" class="ceo-button danger" data-project-delete>Excluir projeto</button>' : ''}<div><button type="button" class="ceo-button" data-close>Fechar</button>${canEdit() ? `<button type="button" class="ceo-button primary" data-project-edit ${pendingChanges.has(row.id) ? 'disabled' : ''}>${canEditDetails() ? 'Editar projeto' : 'Atualizar andamento'}</button>` : ''}</div></footer>`);
+      ${isOwner() && commercialAvailable ? `<section ${panel('payments')}><div data-project-payments></div></section>` : ''}
+      <p class="ceo-form-error" data-dialog-error role="alert" hidden></p><footer class="ceo-project-dialog-footer">${isOwner() && !row.implementation_total_cents ? '<button type="button" class="ceo-button danger" data-project-delete>Excluir projeto</button>' : ''}<div><button type="button" class="ceo-button" data-close>Fechar</button>${canEdit() ? `<button type="button" class="ceo-button primary" data-project-edit ${pendingChanges.has(row.id) ? 'disabled' : ''}>${canEditDetails() ? 'Editar projeto' : 'Atualizar andamento'}</button>` : ''}</div></footer>`);
     bindDetailTabs(dialog);
+    if (isOwner() && commercialAvailable) root.ZamaProjectPayments.mount({
+      host: dialog.querySelector('[data-project-payments]'), project: row, owner: ticket.owner, rpc, client, today,
+      valid: () => dialogCurrent(ticket, dialog) && isOwner(),
+      getProject: () => rows.find(item => item.id === row.id), canRecord: () => !pendingChanges.has(row.id),
+      onSaved: async value => {
+        if (!dialogCurrent(ticket, dialog)) return;
+        const saved = metadata(value); rows = rows.map(item => item.id === saved.id ? saved : item);
+        Object.assign(row, saved); notice = 'Recebimento registrado.'; renderBoard(); updateSummary();
+        if (typeof refreshProjectFinancialState === 'function') {
+          try { await refreshProjectFinancialState(); } catch { /* The receipt is already saved. */ }
+        }
+      }
+    });
     dialog.querySelector('[data-detail-tracks]').addEventListener('change',quickChange);
     dialog.querySelector('[data-project-edit]')?.addEventListener('click', () => { if (dialogCurrent(ticket, dialog)) openEditor(id); });
     dialog.querySelector('[data-project-delete]')?.addEventListener('click', () => { if (dialogCurrent(ticket, dialog)) openDelete(row); });
@@ -657,7 +678,7 @@
   function openEditor(id = null, initialStatus = 'planning') {
     if (!canEdit() || (!id && !canEditDetails())) return;
     if (pendingChanges.has(id)) { notice = 'Aguarde a conclusão do salvamento das etapas.'; updateSummary(); return; }
-    const row = id ? rows.find(item => item.id === id) : { title: '', client_name: '', company_name: '', client_email: '', client_phone: '', access_url: '', responsible_name: '', responsible_email: '', due_date: '', status: statuses[initialStatus] ? initialStatus : 'planning', notes: '', production_lists: [{ id: makeId(), title: 'Lista de produção', steps: [] }] };
+    const row = id ? rows.find(item => item.id === id) : { title: '', client_name: '', company_name: '', client_email: '', client_phone: '', access_url: '', responsible_name: '', responsible_email: '', due_date: '', status: statuses[initialStatus] ? initialStatus : 'planning', notes: '', production_lists: commercialAvailable ? implementationLists(makeId) : [{ id: makeId(), title: 'Lista de produção', steps: [] }] };
     if (!row) return;
     const ticket = capture();
     const dialog = newDialog(id ? canEditDetails() ? 'Editar projeto' : 'Atualizar andamento' : 'Novo projeto', `<form class="ceo-project-form" autocomplete="off">
@@ -669,6 +690,7 @@
       <label class="ceo-field">Notas e próximos passos<textarea name="notes" rows="4" maxlength="10000" placeholder="Registre decisões, contexto e próximos passos da equipe.">${esc(row.notes)}</textarea></label>
       <p class="ceo-form-error" data-dialog-error role="alert" hidden></p><footer class="ceo-project-dialog-footer ceo-dialog-actions"><span>As alterações são salvas neste projeto.</span><div><button type="button" class="ceo-button" data-close>Cancelar</button><button type="submit" class="ceo-button primary">${id ? 'Salvar alterações' : 'Criar projeto'}</button></div></footer></form>`);
     const form = dialog.querySelector('form');
+    if (isOwner() && commercialAvailable) setupCommercialEditor(form, row, !id);
     if (isOwner() && planningAvailable) setupTemplates(form, ticket, dialog);
     syncListControls(form);
     form.querySelector('[name="remove_password"]')?.addEventListener('change', event => {
@@ -753,6 +775,21 @@
       }
       if (canEditDetails()) {
         ['title', 'client_name', 'company_name', 'client_email', 'access_url', 'responsible_name', 'responsible_email', 'due_date'].forEach(key => { project[key] = form.elements[key].value.trim(); });
+        if (isOwner() && commercialAvailable) {
+          project.title ||= `Implementação · ${project.company_name}`.slice(0, 180);
+          project.client_name ||= project.company_name;
+          const value = form.elements.implementation_value.value.trim();
+          if (value) {
+            try { project.implementation_total_cents = moneyCents(value); }
+            catch (error) { output.textContent = error.message; output.hidden = false; form.elements.implementation_value.focus(); return; }
+            project.balance_due_date = form.elements.balance_due_date.value;
+            if (!root.ZamaProjectPlanning.validDate(project.balance_due_date)) {
+              output.textContent = 'Informe a data combinada para os 50% finais.'; output.hidden = false; form.elements.balance_due_date.focus(); return;
+            }
+          } else if (row.implementation_total_cents !== null && row.implementation_total_cents !== undefined) {
+            output.textContent = 'Mantenha o valor combinado do serviço.'; output.hidden = false; form.elements.implementation_value.focus(); return;
+          }
+        }
         if (phoneAvailable) {
           try { project.client_phone = normalizePhone(form.elements.client_phone.value); }
           catch (error) { output.textContent = error.message; output.hidden = false; form.elements.client_phone.focus(); return; }
@@ -766,6 +803,10 @@
         delete project.password;
         if (!current(ticket)) return;
         const saved = metadata(result); rows = [saved, ...rows.filter(item => item.id !== saved.id)];
+        if (isOwner() && commercialAvailable && saved.implementation_total_cents && typeof refreshProjectFinancialState === 'function') {
+          try { await refreshProjectFinancialState(); } catch { /* The project is already saved. */ }
+          if (!current(ticket)) return;
+        }
         notice = id ? 'Projeto atualizado.' : 'Projeto criado e compartilhado com a equipe.';
         paint();
         if (dialogCurrent(ticket, dialog)) { closeDialog(); openDetail(saved.id); }
@@ -775,6 +816,41 @@
         if (dialogCurrent(ticket, dialog)) { submit.disabled = false; submit.textContent = oldLabel; }
       }
     });
+  }
+  function setupCommercialEditor(form, row, isNew) {
+    // Contact details stay in the existing project. The internal contact name and
+    // custom title remain optional for the four-field implementation workflow.
+    form.elements.title.required = false;
+    form.elements.client_name.required = false;
+    form.elements.title.placeholder = 'Gerado a partir do nome da empresa';
+    const contactSection = form.elements.company_name.closest('section');
+    const emailLabel = form.elements.client_email.closest('label');
+    emailLabel.firstChild.textContent = 'E-mail do cliente';
+    form.elements.client_email.setAttribute('aria-label', 'E-mail do cliente');
+    form.elements.client_email.autocomplete = 'email';
+    contactSection.querySelector('.ceo-project-form-grid').append(emailLabel);
+    form.elements.company_name.required = isNew;
+    form.elements.client_email.required = isNew;
+    form.elements.client_phone.required = isNew;
+    const help = form.querySelector('#projectPhoneHelp');
+    help.textContent = 'Informe DDD e número. Para outro país, use + e o código do país. Prefira um e-mail empresarial.';
+    const section = document.createElement('section');
+    section.className = 'ceo-project-commercial-editor';
+    section.innerHTML = `<h3>Valor e pagamento</h3><div class="ceo-project-form-grid"><label class="ceo-field">Valor combinado da implementação (R$)<input name="implementation_value" inputmode="decimal" maxlength="18" placeholder="2.000,00" ${isNew ? 'required' : ''} value="${row.implementation_total_cents ? esc(moneyLabel(row.implementation_total_cents).replace(/[^0-9,]/g, '')) : ''}"></label><label class="ceo-field">Vencimento dos 50% finais<input name="balance_due_date" type="date" min="0001-01-01" max="9999-12-31" value="${esc(row.balance_due_date || '')}" ${isNew || row.implementation_total_cents ? 'required' : ''}></label></div><p data-commercial-split>As parcelas serão criadas como pendentes. Registre o recebimento na aba Pagamentos para gerar o recibo.</p>`;
+    contactSection.after(section);
+    const valueInput = form.elements.implementation_value, dueInput = form.elements.balance_due_date;
+    const refresh = () => {
+      const hasValue = Boolean(valueInput.value.trim());
+      dueInput.required = isNew || hasValue;
+      form.elements.company_name.required = isNew || hasValue;
+      form.elements.client_email.required = isNew || hasValue;
+      form.elements.client_phone.required = isNew || hasValue;
+      try {
+        const cents = moneyCents(valueInput.value), entry = Math.floor(cents / 2);
+        section.querySelector('[data-commercial-split]').textContent = `Entrada: ${moneyLabel(entry)}. Saldo: ${moneyLabel(cents - entry)}. O recibo será gerado ao registrar o recebimento.`;
+      } catch { section.querySelector('[data-commercial-split]').textContent = 'As parcelas serão criadas como pendentes. Registre o recebimento na aba Pagamentos para gerar o recibo.'; }
+    };
+    valueInput.addEventListener('input', refresh); refresh();
   }
   function setupTemplates(form, ticket, dialog) {
     const section = form.querySelector('.ceo-project-production');

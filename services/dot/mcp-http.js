@@ -2,10 +2,11 @@
 // Stateless Streamable HTTP JSON-response subset; authentication is supplied by the private runtime.
 const { z } = require('zod');
 const { createService, definitions } = require('./service');
+const Projects = require('./projects');
 const { JarvisError } = require('../jarvis/errors');
 const { readJsonBody } = require('../http/read-json-body');
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
-const instructions = 'Crie registros apenas mediante pedido explícito. Para cancelar agenda, consulte get_agenda, identifique o ID e a data original; se houver ambiguidade, pergunte. cancel_agenda_event mantém histórico; em recorrências, cancele só a ocorrência indicada, salvo pedido explícito de toda a série. Cancelar não envia mensagens aos participantes. record_expense exige status paid/pending explícito; se ausente, pergunte. Não há teto comercial. Repetições usam o mesmo request_id; repeat_of apenas para outra despesa idêntica solicitada. prepare_expense mantém propostas: entregue confirmation_url e nunca confirme pelo usuário. Preserve request_id após resultado incerto. reminder_minutes:60 não garante entrega. Não solicite credenciais no chat.';
+const instructions = 'Crie registros apenas mediante pedido explícito. Para cancelar agenda, consulte get_agenda, identifique o ID e a data original; se houver ambiguidade, pergunte. cancel_agenda_event mantém histórico; em recorrências, cancele só a ocorrência indicada, salvo pedido explícito de toda a série. Cancelar não envia mensagens aos participantes. record_expense exige status paid/pending explícito; se ausente, pergunte. Não há teto comercial. Repetições usam o mesmo request_id; repeat_of apenas para outra despesa idêntica solicitada. prepare_expense mantém propostas: entregue confirmation_url e nunca confirme pelo usuário. Projetos: consulte list_projects/get_project antes de editar e use IDs e revisão reais. Cadastro exige empresa, e-mail, contato, valor e vencimento do saldo. Criar ou concluir projeto não significa pagamento. Só registre parcela recebida após declaração explícita do usuário e entregue receipt_url. Não envia recibos a terceiros. Preserve request_id e argumentos após resultado incerto. reminder_minutes:60 não garante entrega. Não solicite credenciais no chat.';
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fail = (status, code, message) => { throw new JarvisError(message, status, code); };
 function createMcpHandler({ config = {}, authenticate, repositoryFactory, clock = () => new Date() } = {}) {
@@ -49,11 +50,11 @@ function createMcpHandler({ config = {}, authenticate, repositoryFactory, clock 
       const params = message.params || {};
       if (message.method === 'initialize') {
         if (typeof params.protocolVersion !== 'string' || !object(params.capabilities) || !object(params.clientInfo) || typeof params.clientInfo.name !== 'string' || typeof params.clientInfo.version !== 'string') return rpcError(200, -32602, 'Invalid initialization');
-        return result({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0], capabilities: { tools: {} }, serverInfo: { name: 'zama-private-remote', version: '0.6.0' }, instructions });
+        return result({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0], capabilities: { tools: {} }, serverInfo: { name: 'zama-private-remote', version: '0.7.0' }, instructions });
       }
       if (message.method === 'ping') return result({});
-      const extraScopes = { record_expense: 'zama:expenses:write', cancel_agenda_event: 'zama:agenda:cancel' };
-      const catalog = definitions({includeDirect:config.directExpensesEnabled===true,includeAgendaCancel:config.agendaCancelEnabled===true}).filter(tool => principal.allowedTools.includes(tool.name) || (config.oauthMetadata && extraScopes[tool.name])).map(tool => {
+      const extraScopes = { record_expense: 'zama:expenses:write', cancel_agenda_event: 'zama:agenda:cancel', ...Object.fromEntries(Projects.names.map(name => [name, Projects.scope])) };
+      const catalog = definitions({includeDirect:config.directExpensesEnabled===true,includeAgendaCancel:config.agendaCancelEnabled===true,includeProjects:config.projectsEnabled===true}).filter(tool => principal.allowedTools.includes(tool.name) || (config.oauthMetadata && extraScopes[tool.name])).map(tool => {
         if (!config.oauthMetadata) return tool;
         const securitySchemes = [{type:'oauth2',scopes:['zama:private', ...(extraScopes[tool.name] ? [extraScopes[tool.name]] : [])]}];
         return {...tool,securitySchemes,_meta:{securitySchemes}};
@@ -62,18 +63,25 @@ function createMcpHandler({ config = {}, authenticate, repositoryFactory, clock 
       if (message.method !== 'tools/call') return rpcError(200, -32601, 'Method not found');
       if (!catalog.some(tool => tool.name === params.name) || !object(params.arguments)) return rpcError(200, -32602, 'Tool not permitted or invalid arguments');
       if (!principal.allowedTools.includes(params.name)) {
-        const cancel = params.name === 'cancel_agenda_event';
-        return result({isError:true,content:[{type:'text',text:cancel ? 'Autorize o cancelamento de compromissos nesta conexão antes de usar esta ferramenta.' : 'Autorize o registro direto de despesas nesta conexão antes de usar esta ferramenta.'}],_meta:{'mcp/www_authenticate':[`Bearer resource_metadata="${config.oauthMetadata}", error="insufficient_scope", error_description="${cancel ? 'Authorize agenda cancellation' : 'Authorize direct expense recording'}", scope="zama:private ${extraScopes[params.name]}"`]}});
+        const cancel = params.name === 'cancel_agenda_event', project = Projects.names.includes(params.name);
+        // A project upgrade must not accidentally remove permissions that this
+        // same connection already holds. The consent page discloses every scope;
+        // tool securitySchemes still declare only that tool's minimum scope.
+        const requestedScopes = ['zama:private',
+          ...(project && config.directExpensesEnabled === true && principal.allowedTools.includes('record_expense') ? ['zama:expenses:write'] : []),
+          ...(project && config.agendaCancelEnabled === true && principal.allowedTools.includes('cancel_agenda_event') ? ['zama:agenda:cancel'] : []),
+          extraScopes[params.name]].join(' ');
+        return result({isError:true,content:[{type:'text',text:project ? 'Autorize a gestão de projetos e recebimentos nesta conexão antes de usar esta ferramenta.' : cancel ? 'Autorize o cancelamento de compromissos nesta conexão antes de usar esta ferramenta.' : 'Autorize o registro direto de despesas nesta conexão antes de usar esta ferramenta.'}],_meta:{'mcp/www_authenticate':[`Bearer resource_metadata="${config.oauthMetadata}", error="insufficient_scope", error_description="${project ? 'Authorize project management' : cancel ? 'Authorize agenda cancellation' : 'Authorize direct expense recording'}", scope="${requestedScopes}"`]}});
       }
       const { request_id, ...args } = params.arguments;
       try {
         const scopedRepository = repository.withTool ? repository.withTool(params.name) : repository;
-        const service = createService({ repository: scopedRepository, ownerId: config.ownerId, origin: config.appOrigin, clock, directExpensesEnabled: config.directExpensesEnabled === true, agendaCancelEnabled: config.agendaCancelEnabled === true, allowedTools: principal.allowedTools });
+        const service = createService({ repository: scopedRepository, ownerId: config.ownerId, origin: config.appOrigin, clock, directExpensesEnabled: config.directExpensesEnabled === true, agendaCancelEnabled: config.agendaCancelEnabled === true, projectsEnabled: config.projectsEnabled === true, allowedTools: principal.allowedTools });
         const receipt = await service.call({ name: params.name, arguments: args, request_id });
         return result({ content: [{ type: 'text', text: JSON.stringify(receipt) }], structuredContent: receipt, isError: false });
       } catch (error) {
         const known = error instanceof JarvisError && error.status < 500;
-        return result({ content: [{ type: 'text', text: JSON.stringify({ code: known ? error.code : 'OUTCOME_UNKNOWN', message: known ? 'Pedido rejeitado. Verifique os argumentos e preserve request_id.' : 'Resultado incerto. Reutilize exatamente o mesmo request_id e argumentos.' }) }], isError: true });
+        return result({ content: [{ type: 'text', text: JSON.stringify({ code: known ? error.code : 'OUTCOME_UNKNOWN', message: known ? (Projects.names.includes(params.name) ? error.message : 'Pedido rejeitado. Verifique os argumentos e preserve request_id.') : 'Resultado incerto. Reutilize exatamente o mesmo request_id e argumentos.' }) }], isError: true });
       }
     } catch (error) {
       if (error.status === 401) res.setHeader('WWW-Authenticate', config.oauthMetadata ? `Bearer resource_metadata="${config.oauthMetadata}", error="invalid_token", error_description="Connect your ZAM4 account"` : 'Bearer');

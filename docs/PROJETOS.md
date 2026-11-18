@@ -4,6 +4,37 @@ A equipe tem três abas: **Agenda**, **Projetos** e **Ideias**. Projetos e ideia
 
 ## Projetos
 
+### Implementações, recebimentos e Dot
+
+A atualização de 18/11/2026 mantém esta mesma aba. Novas implementações do
+administrador pedem empresa, e-mail, contato, valor combinado e vencimento do
+saldo. Começam com cinco etapas: contato, loja ZAMA, produtos, identidade visual
+e banners, impressoras. Projetos anteriores mantêm seus dados e suas listas.
+
+Uma alteração no checklist conclui o projeto quando todas as etapas existentes
+estão marcadas; desmarcar uma etapa reabre o projeto. Não há conclusão retroativa
+durante a instalação. O vencimento da parcela final permanece independente.
+
+**Pagamentos**, dentro dos detalhes do projeto, é exclusivo do administrador.
+As duas parcelas são criadas pendentes; o centavo indivisível fica no saldo.
+Confirmar explicitamente um recebimento gera um recibo imutável e disponibiliza
+o PDF. Registre a entrada antes do saldo. O valor total fica bloqueado depois do
+primeiro recebimento. Projetos com parcelas não são excluídos pelo botão comum,
+preservando o histórico. Os recebimentos e pendências aparecem no Financeiro;
+edições dessas parcelas são feitas em Projetos.
+
+O prestador nos recibos é ZAMA, razão social **67.737.649 Christian Winquer Zamatelo
+Begazo**, CNPJ **67.737.649/0001-60**, conforme dados aprovados pelo proprietário.
+Cada recibo conserva os dados do cliente, valores e vencimento na emissão.
+
+Veja [Projetos e recibos pelo Dot](DOT-PROJECTS.md) para cadastro por conversa,
+edição, autorização da conexão e uso das ferramentas. A instalação comercial é
+`20261118115601_project_commercial.sql`, após `20261019_project_processes.sql`;
+o instalador completo já a inclui. A integração Dot acrescenta
+`20261118115603_dot_projects.sql` e `20261118115837_dot_projects_oauth.sql`.
+
+### Quadro e processos
+
 O quadro usa cartões e formulários brancos, com cores pastéis para identificar a situação: lavanda em **Planejamento**, azul em **Em andamento**, pêssego em **Aguardando cliente** e verde em **Concluído**. Os nomes das situações permanecem visíveis junto das cores.
 
 Os cartões começam recolhidos, mostrando nome, cliente, situação e progresso. Clique na seta **Ver informações** para abrir as listas, etapas, responsável, prazo e demais controles; clique novamente para recolher. O título abre a janela completa do projeto. Cada cartão mantém sua abertura ao filtrar, atualizar ou salvar alterações enquanto o quadro está aberto. Ao sair da área de Projetos, os cartões voltam a iniciar recolhidos.

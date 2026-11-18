@@ -52,6 +52,16 @@ async function run() {
   assert.equal(vm.runInContext('state.customLegacy.keep',sandbox),true);
   assert.equal(writes,0,'loading must never write data');
   assert.ok(cache.has('admin-simples-v1:account-A'));
+  stored.data.financeiro.push({ id: 'project:fixture:entry', source: 'project', valor: 10, valorCentavos: 1000, tipo: 'Entrada', status: 'Pendente' });
+  stored.updated_at = 'project-rpc';
+  assert.equal(await vm.runInContext('refreshProjectFinancialState()', sandbox), true);
+  assert.equal(vm.runInContext('state.financeiro.length', sandbox), 2, 'project RPC ledger becomes visible without a page reload');
+  assert.equal(writes, 0, 'financial refresh is read-only');
+  vm.runInContext('state.customLegacy.unsaved = true', sandbox);
+  stored.data.customLegacy.keep = 'remote';
+  assert.equal(await vm.runInContext('refreshProjectFinancialState()', sandbox), false);
+  assert.equal(vm.runInContext('state.customLegacy.unsaved', sandbox), true, 'unsaved local changes are never overwritten');
+  vm.runInContext('state = structuredClone(cloudSnapshot)', sandbox);
   failWrite=true;
   assert.equal(await vm.runInContext("ceoCommit(draft=>{draft.financeiro[0].valor=99})",sandbox),false);
   assert.equal(vm.runInContext('state.financeiro[0].valor',sandbox),10.01,'failed change must not affect in-memory state');

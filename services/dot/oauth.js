@@ -4,12 +4,13 @@ const { createClient } = require('@supabase/supabase-js');
 const { z } = require('zod');
 const { readJsonBody } = require('../http/read-json-body');
 const { createRepository } = require('../jarvis/repository');
+const Projects = require('./projects');
 const scope = 'zama:private';
 const directScope = 'zama:expenses:write';
 const agendaCancelScope = 'zama:agenda:cancel';
-const scopeOrder = [scope, directScope, agendaCancelScope];
+const scopeOrder = [scope, directScope, agendaCancelScope, Projects.scope];
 const canonicalScope = parts => scopeOrder.filter(value => parts.includes(value)).join(' ');
-const scopeForTools = allowed => canonicalScope([scope, ...(allowed.includes('record_expense') ? [directScope] : []), ...(allowed.includes('cancel_agenda_event') ? [agendaCancelScope] : [])]);
+const scopeForTools = allowed => canonicalScope([scope, ...(allowed.includes('record_expense') ? [directScope] : []), ...(allowed.includes('cancel_agenda_event') ? [agendaCancelScope] : []), ...(Projects.names.every(name => allowed.includes(name)) ? [Projects.scope] : [])]);
 const refreshPolicy = Object.freeze({ access_expires_in: 3600, idle_expires_in: 604800, absolute_expires_in: 2592000 });
 const refreshPattern = /^zama_refresh_v2\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/;
 const tools = ['list_tasks','get_agenda','search_ideas','create_task','create_agenda_event','save_idea','prepare_expense'];
@@ -24,7 +25,7 @@ function configuration(env = process.env) {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password || url.hash || value.includes('*') || url.href !== value) throw problem('server_error', 503);
   }
-  return { refreshV2Enabled: env.DOT_OAUTH_REFRESH_V2_ENABLED === 'true', refreshEnabled: env.DOT_OAUTH_REFRESH_ENABLED === 'true', directExpensesEnabled: env.DOT_DIRECT_EXPENSES_ENABLED === 'true', agendaCancelEnabled: env.DOT_AGENDA_CANCEL_ENABLED === 'true', origin: origin.origin, resource: resource.href, clientId: env.DOT_MCP_CLIENT_ID, ownerId: env.DOT_OWNER_ID, redirects };
+  return { refreshV2Enabled: env.DOT_OAUTH_REFRESH_V2_ENABLED === 'true', refreshEnabled: env.DOT_OAUTH_REFRESH_ENABLED === 'true', directExpensesEnabled: env.DOT_DIRECT_EXPENSES_ENABLED === 'true', agendaCancelEnabled: env.DOT_AGENDA_CANCEL_ENABLED === 'true', projectsEnabled: env.DOT_PROJECTS_ENABLED === 'true', origin: origin.origin, resource: resource.href, clientId: env.DOT_MCP_CLIENT_ID, ownerId: env.DOT_OWNER_ID, redirects };
 }
 function unique(params) {
   const out = {};
@@ -38,11 +39,11 @@ function validateAuthorization(input, config) {
   const request = z.object({ response_type: z.literal('code'), client_id: z.literal(config.clientId), redirect_uri: z.string(), resource: z.literal(config.resource), scope: z.string().optional().default(scope), state: z.string().min(1).max(2048), code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/), code_challenge_method: z.literal('S256'), ui_locales: z.string().min(1).max(256).regex(/^[A-Za-z0-9-]+(?: [A-Za-z0-9-]+)*$/).optional() }).strict().safeParse(input);
   if (!request.success || !config.redirects.includes(request.data.redirect_uri)) throw problem('invalid_request');
   const scopes=request.data.scope.split(' ');
-  if (!scopes.includes(scope) || new Set(scopes).size!==scopes.length || scopes.some(s=>s!==scope && !(config.directExpensesEnabled && s===directScope) && !(config.agendaCancelEnabled && s===agendaCancelScope))) throw problem('invalid_request');
+  if (!scopes.includes(scope) || new Set(scopes).size!==scopes.length || scopes.some(s=>s!==scope && !(config.directExpensesEnabled && s===directScope) && !(config.agendaCancelEnabled && s===agendaCancelScope) && !(config.projectsEnabled && s===Projects.scope))) throw problem('invalid_request');
   return {...request.data,scope:canonicalScope(scopes)};
 }
 function metadata(config, protectedResource) {
-  const supported = [scope, ...(config.directExpensesEnabled ? [directScope] : []), ...(config.agendaCancelEnabled ? [agendaCancelScope] : [])];
+  const supported = [scope, ...(config.directExpensesEnabled ? [directScope] : []), ...(config.agendaCancelEnabled ? [agendaCancelScope] : []), ...(config.projectsEnabled ? [Projects.scope] : [])];
   if (protectedResource) return { resource: config.resource, authorization_servers: [config.origin], scopes_supported: supported, bearer_methods_supported: ['header'] };
   return { issuer: config.origin, authorization_endpoint: `${config.origin}/api/dot-oauth/authorize`, token_endpoint: `${config.origin}/api/dot-oauth/token`, response_types_supported: ['code'], grant_types_supported: (config.refreshEnabled || config.refreshV2Enabled) ? ['authorization_code','refresh_token'] : ['authorization_code'], token_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'], scopes_supported: supported, authorization_response_iss_parameter_supported: true, revocation_endpoint: `${config.origin}/api/dot-oauth/revoke`, revocation_endpoint_auth_methods_supported: ['none'], ...(config.refreshV2Enabled ? { zama_refresh_version: 2, zama_refresh_policy: refreshPolicy } : {}) };
 }
@@ -113,17 +114,18 @@ function createHandler(deps = {}) {
         if (error || data?.user?.id !== config.ownerId) throw problem('access_denied',403);
         await (deps.rate ? deps.rate() : createRepository(db,config.ownerId).consumeRate('dot',20,60));
         const body = await readJsonBody(req,{maxBytes:10000,invalidJson:()=>problem('invalid_request'),tooLarge:()=>problem('invalid_request',413)});
-        const parsed = z.object({ request:z.record(z.string(),z.string()), approve:z.boolean(), consent_direct:z.boolean().optional().default(false), consent_agenda_cancel:z.boolean().optional().default(false), allow_refresh:z.boolean().optional() }).strict().safeParse(body);
+        const parsed = z.object({ request:z.record(z.string(),z.string()), approve:z.boolean(), consent_direct:z.boolean().optional().default(false), consent_agenda_cancel:z.boolean().optional().default(false), consent_projects:z.boolean().optional().default(false), allow_refresh:z.boolean().optional() }).strict().safeParse(body);
         if (!parsed.success) throw problem('invalid_request');
         if (parsed.data.consent_direct && !config.directExpensesEnabled) throw problem('invalid_request');
         if (parsed.data.consent_agenda_cancel && !config.agendaCancelEnabled) throw problem('invalid_request');
+        if (parsed.data.consent_projects && !config.projectsEnabled) throw problem('invalid_request');
         const request = validateAuthorization(parsed.data.request,config), target = new URL(request.redirect_uri);
         target.searchParams.set('state',request.state); target.searchParams.set('iss',config.origin);
         if (!parsed.data.approve) { target.searchParams.set('error','access_denied'); return send(200,{redirect:target.href}); }
         // A versioned opaque code prevents policy changes from silently upgrading old consent.
         if (Boolean(parsed.data.allow_refresh) !== Boolean(config.refreshV2Enabled)) throw problem('invalid_request');
         const code = (config.refreshV2Enabled ? 'zama_code_v2.' : '') + randomBytes(32).toString('base64url');
-        const saved = await db.from('dot_oauth_codes').insert({ code_hash:hash(code),owner_id:config.ownerId,client_id:config.clientId,resource:config.resource,redirect_uri:request.redirect_uri,challenge:request.code_challenge, ...(config.refreshV2Enabled ? {allow_refresh_v2:true} : {}), ...(config.directExpensesEnabled ? {allow_direct_expense:request.scope.split(' ').includes(directScope) || parsed.data.consent_direct} : {}), ...(config.agendaCancelEnabled ? {allow_agenda_cancel:request.scope.split(' ').includes(agendaCancelScope) || parsed.data.consent_agenda_cancel} : {}) });
+        const saved = await db.from('dot_oauth_codes').insert({ code_hash:hash(code),owner_id:config.ownerId,client_id:config.clientId,resource:config.resource,redirect_uri:request.redirect_uri,challenge:request.code_challenge, ...(config.refreshV2Enabled ? {allow_refresh_v2:true} : {}), ...(config.directExpensesEnabled ? {allow_direct_expense:request.scope.split(' ').includes(directScope) || parsed.data.consent_direct} : {}), ...(config.agendaCancelEnabled ? {allow_agenda_cancel:request.scope.split(' ').includes(agendaCancelScope) || parsed.data.consent_agenda_cancel} : {}), ...(config.projectsEnabled ? {allow_projects:request.scope.split(' ').includes(Projects.scope) || parsed.data.consent_projects} : {}) });
         if (saved.error) throw problem('server_error',503);
         target.searchParams.set('code',code);
         return send(200,{redirect:target.href});

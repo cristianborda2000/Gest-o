@@ -162,7 +162,12 @@ test('reapplying the migration and the full installer preserves saved phones and
   await db.exec(migration);
   assert.deepEqual(await snapshot(), initial);
   await db.exec(installer);
-  assert.deepEqual(await snapshot(), initial);
+  const upgraded = await snapshot();
+  // The current installer adds a nullable completion timestamp; upgrading must
+  // not backfill it or change any field that existed in the phone migration.
+  assert.ok(upgraded.projects.every(row => row.completed_at === null));
+  upgraded.projects = upgraded.projects.map(({ completed_at, ...row }) => row);
+  assert.deepEqual(upgraded, initial);
   assert.deepEqual(await capabilities(viewer, owner), { client_phone: true });
   assert.equal(await as(owner, () => rpc('select zama_project_secret($1,$2) result', [owner, project.id])), 'keep-secret');
   project = await save(viewer, owner, { id: project.id, revision: project.revision, notes: 'Works after reinstall' });

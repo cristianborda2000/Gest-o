@@ -115,7 +115,7 @@ function sdk(seed, options = {}) {
     channel:()=>({on(){return this;},subscribe(fn){fn('SUBSCRIBED');return this;}}),removeChannel:async()=>{}
   })};
 }
-async function mock(page, data = seed, { jarvisVisible = false, projects, templates = [], planningUnavailable = false, collaborationUnavailable = false, phoneUnavailable = false, processesUnavailable = false, ...sdkOptions } = {}) {
+async function mock(page, data = seed, { jarvisVisible = false, projects, templates = [], planningUnavailable = false, collaborationUnavailable = false, phoneUnavailable = false, processesUnavailable = false, commercialAvailable = false, ...sdkOptions } = {}) {
   await page.route('**/api/project-access', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'NOT_CONFIGURED', error: 'Cadastro com senha indisponível neste teste.' }) }));
   if(projects) {
     // This fixture lives in the test process, like the real remote store. It must
@@ -123,7 +123,9 @@ async function mock(page, data = seed, { jarvisVisible = false, projects, templa
     const projectRows=structuredClone(projects);
     Object.values(projectRows).flat().forEach(row=>{if(!Array.isArray(row.production_lists)) row.production_lists=[{id:'catalog',title:'Catálogo',steps:row.catalog_steps},{id:'onboarding',title:'Estruturação',steps:row.onboarding_steps}].filter(list=>Array.isArray(list.steps)&&list.steps.length);});
     const templateRows=structuredClone(templates);
-    const publicProject=row=>Object.fromEntries(Object.entries({client_phone:'',...row,has_password:Boolean(row.password)}).filter(([key])=>key!=='password'&&key!=='owner_id'));
+    const publicProject=row=>Object.fromEntries(Object.entries({client_phone:'',...row,has_password:Boolean(row.password)}).filter(([key])=>!['password','owner_id','payments'].includes(key)));
+    const paymentRequests=new Map();
+    const commercial=row=>({project_id:row.id,total_cents:row.implementation_total_cents||null,balance_due_date:row.balance_due_date||null,installments:row.implementation_total_cents?['entry','balance'].map(kind=>({kind,amount_cents:kind==='entry'?Math.floor(row.implementation_total_cents/2):Math.ceil(row.implementation_total_cents/2),due_date:kind==='entry'?'2026-09-29':row.balance_due_date,paid_at:row.payments?.[kind]?.paid_on||null,receipt_id:row.payments?.[kind]?.id||null})):[],receipts:Object.values(row.payments||{})});
     await page.route('**/__test/projects',async route=>{
       const {name,params,user}=route.request().postDataJSON();
       const rows=projectRows[params.p_owner] ||= [];
@@ -136,12 +138,30 @@ async function mock(page, data = seed, { jarvisVisible = false, projects, templa
       else if(name==='zama_project_collaboration_capabilities') result=collaborationUnavailable?{error:{code:'PGRST202',message:'Missing migration'}}:{data:{can_edit:true,shared_creation:true}};
       else if(name==='zama_project_phone_capabilities') result=phoneUnavailable?{error:{code:'PGRST202',message:'Missing migration'}}:{data:{client_phone:true}};
       else if(name==='zama_project_process_capabilities') result=processesUnavailable?{error:{code:'PGRST202',message:'Missing migration'}}:{data:{process_details:true}};
+      else if(name==='zama_project_commercial_capabilities') result=commercialAvailable?{data:{enabled:true,can_manage:own}}:{error:{code:'PGRST202',message:'Missing migration'}};
+      else if(name==='zama_project_commercial_get') {
+        const row=rows.find(item=>item.id===params.p_id);
+        result=own&&commercialAvailable&&row?{data:commercial(row)}:{error:{code:'42501',message:'PROJECT_ACCESS_DENIED'}};
+      }
+      else if(name==='zama_project_payment_record') {
+        const row=rows.find(item=>item.id===params.p_id);
+        if(!own||!commercialAvailable||!row) result={error:{code:'42501',message:'PROJECT_ACCESS_DENIED'}};
+        else if(paymentRequests.has(params.p_request_id)) result=paymentRequests.get(params.p_request_id);
+        else if(row.revision!==params.p_revision) result={error:{code:'40001',message:'PROJECT_CONFLICT'}};
+        else if(row.payments?.[params.p_installment]) result={error:{code:'22023',message:'PROJECT_PAYMENT_ALREADY_RECORDED'}};
+        else {
+          const receipt={id:require('node:crypto').randomUUID(),paid_on:params.p_paid_on,amount_cents:params.p_amount_cents};
+          (row.payments||={})[params.p_installment]=receipt;row.revision++;
+          result={data:{project:publicProject(row),commercial:commercial(row),receipt}};
+          paymentRequests.set(params.p_request_id,structuredClone(result));
+        }
+      }
       else if(name==='zama_project_step_set') {
         const row=rows.find(item=>item.id===params.p_id);
         const list=row?.production_lists?.find(item=>item.id===params.p_list_id),step=list?.steps.find(item=>item.id===params.p_step_id);
         if(!step) result={error:{code:'22023',message:'PROJECT_STEP_NOT_FOUND'}};
         else if(row.revision!==params.p_revision) result={error:{code:'40001',message:'PROJECT_CONFLICT'}};
-        else {step.done=params.p_done;row.revision++;result={data:publicProject(row)};}
+        else {step.done=params.p_done;if(commercialAvailable){const steps=row.production_lists.flatMap(item=>item.steps);if(steps.length&&steps.every(item=>item.done))row.status='completed';else if(row.status==='completed')row.status='in_progress';}row.revision++;result={data:publicProject(row)};}
       }
       else if(name==='zama_project_templates_list') result={data:templateRows};
       else if(name==='zama_project_template_save') {

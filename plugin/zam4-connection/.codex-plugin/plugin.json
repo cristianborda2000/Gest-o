@@ -1,0 +1,20 @@
+{
+  "apps": "./.app.json",
+  "interface": {
+    "capabilities": [],
+    "category": "Other",
+    "defaultPrompt": null,
+    "developerName": "App developer",
+    "displayName": "ZAM4 conexão",
+    "longDescription": "ZAM4 conexão",
+    "shortDescription": "ZAM4 conexão"
+  },
+  "name": "dev-6aeb3922c37081918f04b315189554c0",
+  "version": "1.2.0",
+  "description": "ZAM4 conexão",
+  "author": {
+    "name": "App developer"
+  },
+  "keywords": [],
+  "skills": "./skills"
+}

@@ -21,6 +21,7 @@ const routes = [
   { path: '/api/reminders', subpaths: true, handler: require('../services/reminders/http').createHandler() },
   { path: '/api/reminder-cron', handler: require('../services/reminders/dispatcher').createHandler() },
   { path: '/api/project-access', handler: require('../services/project-access/http').createHandler() },
+  { path: '/api/project-receipt', handler: require('../services/project-receipt/http').createHandler() },
 ];
 
 const server = await createServer({

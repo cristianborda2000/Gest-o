@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
   statuses, processStatuses, metadata, productionLists, progress,
-  safeUrl, storedPhone, normalizePhone, phoneLabel, friendly
+  safeUrl, storedPhone, normalizePhone, phoneLabel, implementationLists, moneyCents, moneyLabel, friendly
 } = require('../app/assets/js/project-data');
 
 test('project metadata excludes secret and unknown fields at every level', () => {
@@ -109,4 +109,33 @@ test('error messages keep conflicts, permissions and unsupported migrations acti
   assert.match(friendly({ message: 'PROJECT_INVALID_PHONE' }), /WhatsApp/);
   assert.equal(friendly({ message: 'Convite inválido.' }), 'Convite inválido.');
   assert.equal(friendly({ message: 'Internal secret or SQL detail' }).includes('Internal'), false);
+});
+
+test('implementation template produces five fresh unchecked stages', () => {
+  let serial = 0;
+  const first = implementationLists(() => String(++serial)), second = implementationLists(() => String(++serial));
+  assert.equal(first[0].steps.length, 5);
+  assert.equal(first[0].title, 'Implementação ZAMA');
+  assert.ok(first[0].steps.every(step => step.done === false));
+  assert.equal(new Set([...first, ...second].flatMap(list => [list.id, ...list.steps.map(step => step.id)])).size, 12);
+});
+
+test('implementation currency uses exact integer cents and rejects malformed amounts', () => {
+  for (const [input, expected] of [['2.000,00', 200000], ['2000.01', 200001], ['0,02', 2], ['123,4', 12340], ['2.000', 200000]]) {
+    assert.equal(moneyCents(input), expected);
+  }
+  for (const input of ['', '-200', '1e3', '0', '0,01', '12,345', '1.2.00', '9007199254740992']) assert.throws(() => moneyCents(input));
+  assert.match(moneyLabel(200001), /2\.000,01/);
+  assert.match(moneyLabel(Number.MAX_SAFE_INTEGER), /90\.071\.992\.547\.409,91/);
+  assert.equal(moneyCents('90071992547409,91'), Number.MAX_SAFE_INTEGER);
+  assert.throws(() => moneyCents('90071992547409,92'));
+  assert.equal(moneyLabel(null), 'Não definido');
+});
+
+test('commercial metadata preserves typed owner values without inventing team finance fields', () => {
+  const own = metadata({ id: 'id', implementation_total_cents: 200001, balance_due_date: '2026-12-10', completed_at: '2026-11-18T12:00:00Z' });
+  assert.equal(own.implementation_total_cents, 200001);
+  assert.equal(own.balance_due_date, '2026-12-10');
+  assert.equal(own.completed_at, '2026-11-18T12:00:00Z');
+  assert.equal(Object.hasOwn(metadata({ id: 'id' }), 'implementation_total_cents'), false);
 });

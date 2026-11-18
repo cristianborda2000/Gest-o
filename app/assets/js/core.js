@@ -225,6 +225,23 @@
       return result;
     }
 
+    // Project RPCs update the authoritative ledger outside the JSON editor.
+    // Refresh only a clean, unchanged account snapshot; never replace a draft.
+    async function refreshProjectFinancialState() {
+      if (!supabaseClient || !state || !cloudSnapshot || cloudWritePending || !cloudUserId || cloudOwnerId && cloudOwnerId !== cloudUserId) return false;
+      const epoch = cloudEpoch, userId = cloudUserId, revision = cloudRevision;
+      const before = JSON.stringify(state);
+      if (before !== JSON.stringify(cloudSnapshot)) return false;
+      try {
+        const { data, error } = await supabaseClient.from(cloudStateTable).select('data,updated_at').eq('user_id', userId).maybeSingle();
+        if (error || !data?.data || epoch !== cloudEpoch || userId !== cloudUserId || revision !== cloudRevision || cloudWritePending || before !== JSON.stringify(state) || before !== JSON.stringify(cloudSnapshot)) return false;
+        const refreshed = prepareState(data.data);
+        state = refreshed; cloudRevision = data.updated_at;
+        cloudSnapshot = structuredClone(refreshed); cacheCloudState(refreshed);
+        return true;
+      } catch { return false; }
+    }
+
     async function persist() {
       if (cloudWritePending) return false;
       const epoch = cloudEpoch;
