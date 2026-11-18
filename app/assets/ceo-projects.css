@@ -434,7 +434,10 @@
 .ceo-project-payment-form > div { display:flex; flex-wrap:wrap; gap:8px; }
 .ceo-project-payment-form .ceo-button { min-height:44px; white-space:normal; }
 .ceo-project-payment-feedback { margin:0; color:var(--muted); font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+.ceo-project-payment-feedback:empty { display:none; }
 .ceo-project-payment-feedback.is-error { color:#a03535; }
+.ceo-project-card .ceo-project-receipt-card { width:100%; margin-bottom:8px; }
+.ceo-project-detail-meta .ceo-project-receipt-detail { margin-left:auto; }
 .ceo-project-detail-tabs:has([data-detail-tab="payments"]) { grid-template-columns:repeat(4,minmax(0,1fr)); }
 @media(max-width:720px) { .ceo-project-installments { grid-template-columns:1fr; } .ceo-project-installment { padding:14px; } .ceo-project-detail-tabs:has([data-detail-tab="payments"]) { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 .ceo-project-access-preview dt { margin-bottom:3px; color:var(--muted); font-size:13px; }

@@ -7,6 +7,7 @@ const { PGlite } = require('@electric-sql/pglite');
 const { pgcrypto } = require('@electric-sql/pglite/contrib/pgcrypto');
 const installer = fs.readFileSync('database/instalar-projetos.sql', 'utf8');
 const commercial = fs.readFileSync('database/migrations/20261118115601_project_commercial.sql', 'utf8');
+const receiptIssuerMigration = fs.readFileSync('database/migrations/20261118130839_project_receipt_issuer.sql', 'utf8');
 const dotMigration = fs.readFileSync('database/migrations/20261118115603_dot_projects.sql', 'utf8');
 let db;
 before(async () => {
@@ -33,6 +34,7 @@ async function as(user, work, role = 'authenticated') {
 const rpc = async (sql, args = []) => (await db.query(sql, args)).rows[0]?.result;
 const save = (user, owner, value) => as(user, () => rpc('select zama_project_save($1,$2) result', [owner, JSON.stringify(value)]));
 const get = (user, owner, id) => as(user, () => rpc('select zama_project_commercial_get($1,$2) result', [owner, id]));
+const getReceipt = (user, owner, id) => as(user, () => rpc('select zama_project_receipt_get($1,$2) result', [owner, id]));
 const list = (user, owner) => as(user, () => rpc('select zama_projects_list_v3($1) result', [owner]));
 const pay = (owner, project, fields = {}, actor = owner) => as(actor, () => rpc(
   'select zama_project_payment_record($1,$2,$3,$4,$5,$6,$7,$8) result',
@@ -75,6 +77,7 @@ test('payment records immutable company/issuer snapshot, updates one receipt and
   assert.equal(result.receipt.amount_cents, 100000);
   assert.equal(result.receipt.remaining_cents, 100001);
   assert.equal(result.receipt.issuer.cnpj, '67.737.649/0001-60');
+  assert.equal(result.receipt.issuer.legal_name, 'ZAMA GROUP SOLUCOES TECNOLOGICAS LTDA');
   assert.equal(result.receipt.customer.company_name, 'Padaria');
   assert.equal(result.project.revision, project.revision + 1);
   assert.deepEqual((await pay(owner, project, { request_id: request })).receipt, result.receipt);
@@ -89,6 +92,38 @@ test('payment records immutable company/issuer snapshot, updates one receipt and
   assert.equal(final.commercial.receipts.length, 2);
   const rows = (await rpc('select data result from app_state where user_id=$1', [owner])).financeiro;
   assert.ok(rows.filter(r => r.source === 'project').every(r => r.status === 'Recebido' && r.pagoEm === '2026-11-17'));
+});
+
+test('issuer upgrade refreshes PDF details for the same CNPJ without rewriting past payments or opening access', async () => {
+  const { owner, member, stranger } = await fixture();
+  let legacy, otherIssuer, ledgerBefore;
+  await db.exec(commercial);
+  try {
+    const project = await save(owner, owner, input());
+    const entry = await pay(owner, project);
+    legacy = entry.receipt;
+    assert.equal(legacy.issuer.legal_name, '67.737.649 Christian Winquer Zamatelo Begazo');
+
+    const balance = await pay(owner, entry.project, { installment: 'balance', amount_cents: 100001 });
+    otherIssuer = { ...balance.receipt, issuer: { ...balance.receipt.issuer, cnpj: '11.111.111/0001-11' } };
+    await db.query('update zama_private.project_receipts set snapshot=$1 where id=$2', [JSON.stringify(otherIssuer), otherIssuer.id]);
+    ledgerBefore = await rpc('select data result from app_state where user_id=$1', [owner]);
+  } finally {
+    await db.exec(receiptIssuerMigration);
+  }
+
+  const current = await getReceipt(owner, owner, legacy.id);
+  assert.deepEqual(current, { ...legacy, issuer: {
+    brand: 'ZAMA GROUP', legal_name: 'ZAMA GROUP SOLUCOES TECNOLOGICAS LTDA', cnpj: '67.737.649/0001-60',
+    address: 'Rua Doutor Pedro Arbues, 68, andar 2 - Luz, São Paulo/SP', postal_code: '01105-030'
+  } });
+  assert.deepEqual(await getReceipt(owner, owner, otherIssuer.id), otherIssuer);
+  assert.deepEqual(await rpc('select snapshot result from zama_private.project_receipts where id=$1', [legacy.id]), legacy);
+  assert.deepEqual(await rpc('select data result from app_state where user_id=$1', [owner]), ledgerBefore);
+  for (const actor of [member, stranger]) await assert.rejects(getReceipt(actor, owner, legacy.id), denied);
+  for (const role of ['anon', 'authenticated', 'service_role']) {
+    assert.equal(await rpc("select has_function_privilege($1,'zama_private.project_receipt_issuer()','execute') result", [role]), false);
+  }
 });
 
 test('invalid or incomplete commercial terms roll back both project and receivables', async () => {

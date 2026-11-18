@@ -12,7 +12,8 @@ const migrations = [
   '20261015_project_collaboration.sql',
   '20261016_project_phone.sql',
   '20261019_project_processes.sql',
-  '20261118115601_project_commercial.sql'
+  '20261118115601_project_commercial.sql',
+  '20261118130839_project_receipt_issuer.sql'
 ];
 const outputPath = resolve(root, 'database/instalar-projetos.sql');
 

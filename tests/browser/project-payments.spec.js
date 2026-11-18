@@ -75,6 +75,38 @@ test('a confirmed entry payment retries with the same request and downloads an a
   await expect(dialog(page).locator('[data-installment="entry"]')).toContainText('Recebido em');
 });
 
+test('administrator downloads the recorded receipt from the collapsed project card', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const receiptId = '33333333-3333-4333-8333-333333333333';
+  await setup(page, { projects: { 'test-account': [{ ...project, payments: { entry: { id: receiptId, paid_on: '2026-09-29' } } }] } });
+  const card = page.locator(`[data-project-id="${id}"]`);
+  await expect(card.locator('[data-project-toggle]')).toHaveAttribute('aria-expanded', 'false');
+  const requests = [];
+  await page.route('**/api/project-receipt?*', async route => {
+    requests.push({ id: new URL(route.request().url()).searchParams.get('id'), auth: route.request().headers().authorization });
+    await route.fulfill({ contentType: 'application/pdf', body: Buffer.from('%PDF-1.4\nfixture\n%%EOF') });
+  });
+  const firstDownload = page.waitForEvent('download');
+  await card.getByRole('button', { name: 'Gerar recibo de Implementação Aurora', exact: true }).click();
+  expect((await firstDownload).suggestedFilename()).toBe(`recibo-zama-${receiptId}.pdf`);
+  await expect(dialog(page).getByRole('tab', { name: 'Pagamentos', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await dialog(page).getByRole('tab', { name: 'Resumo', exact: true }).click();
+  const secondDownload = page.waitForEvent('download');
+  await dialog(page).getByRole('button', { name: 'Gerar recibo', exact: true }).click();
+  expect((await secondDownload).suggestedFilename()).toBe(`recibo-zama-${receiptId}.pdf`);
+  expect(requests).toEqual(Array.from({ length: 2 }, () => ({ id: receiptId, auth: 'Bearer test-access-token' })));
+  expect(await page.evaluate(() => window.testRpcCalls.some(call => call.name === 'zama_project_payment_record'))).toBe(false);
+});
+
+test('receipt shortcut guides the administrator to record unpaid installments', async ({ page }) => {
+  await setup(page);
+  await page.getByRole('button', { name: 'Gerar recibo de Implementação Aurora', exact: true }).click();
+  await expect(dialog(page).locator('[data-payment-feedback]')).toHaveText('Registre um recebimento para gerar o recibo.');
+  await expect(dialog(page).getByRole('button', { name: 'Baixar recibo PDF', exact: true })).toHaveCount(0);
+  await expect(dialog(page).getByRole('button', { name: 'Registrar recebimento', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.testRpcCalls.some(call => call.name === 'zama_project_payment_record'))).toBe(false);
+});
+
 test('finishing and reopening a project preserves the balance due date and pending payment', async ({ page }) => {
   await setup(page);
   await page.getByRole('button', { name: 'Abrir projeto Implementação Aurora', exact: true }).click();
@@ -96,6 +128,7 @@ test('team members cannot see or load project payments', async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem('zama-workspace:test-account', 'shared-company'));
   await mock(page, seed, { workspaces: { 'test-account': [{ owner_id: 'test-account', role: 'owner', name: 'Minha empresa' }, { owner_id: owner, role: 'projects', name: 'ZAMA' }] }, rows: { [owner]: seed }, projects: { [owner]: [project] }, commercialAvailable: true });
   await page.getByRole('button', { name: 'Abrir projeto Implementação Aurora', exact: true }).click();
+  await expect(page.locator('[data-project-receipt], [data-detail-receipt], [data-receipt-download]')).toHaveCount(0);
   await expect(dialog(page).getByRole('tab', { name: 'Pagamentos', exact: true })).toHaveCount(0);
   await dialog(page).getByRole('button', { name: 'Editar projeto', exact: true }).click();
   await expect(dialog(page).locator('[name="implementation_value"]')).toHaveCount(0);

@@ -21,13 +21,15 @@ test('receipt PDF rejects unsupported or unpaid records', async () => {
   assert.throws(() => renderReceipt({ ...receipt(), amount_cents: 0 }), /INVALID_RECEIPT/);
   assert.throws(() => renderReceipt({ ...receipt(), paid_on: null }), /INVALID_RECEIPT/);
 });
-test('receipt preserves every cent at the maximum supported value', async () => {
+test('receipt preserves every cent and keeps each amount on one line at the maximum supported value', async () => {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const pdf = await renderReceipt({ ...receipt(), total_cents: 9007199254740991, amount_cents: 4503599627370495, remaining_cents: 4503599627370496 });
   const task = getDocument({ data: new Uint8Array(pdf), useSystemFonts: true }), document = await task.promise;
   const content = await (await document.getPage(1)).getTextContent();
-  const text = content.items.map(item => item.str).join(' ');
-  for (const value of ['90.071.992.547.409,91','45.035.996.273.704,95','45.035.996.273.704,96']) assert.ok(text.includes(value), value);
+  assert.equal(document.numPages, 1);
+  for (const value of ['90.071.992.547.409,91', '45.035.996.273.704,95', '45.035.996.273.704,96']) {
+    assert.ok(content.items.some(item => item.str === `R$ ${value}`), value);
+  }
   await task.destroy();
 });
 async function invoke(options = {}) {

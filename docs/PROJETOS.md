@@ -23,9 +23,10 @@ primeiro recebimento. Projetos com parcelas não são excluídos pelo botão com
 preservando o histórico. Os recebimentos e pendências aparecem no Financeiro;
 edições dessas parcelas são feitas em Projetos.
 
-O prestador nos recibos é ZAMA, razão social **67.737.649 Christian Winquer Zamatelo
-Begazo**, CNPJ **67.737.649/0001-60**, conforme dados aprovados pelo proprietário.
-Cada recibo conserva os dados do cliente, valores e vencimento na emissão.
+Os PDFs identificam **ZAMA GROUP SOLUCOES TECNOLOGICAS LTDA** como prestador,
+com CNPJ **67.737.649/0001-60**. Ao baixar novamente um recibo desse CNPJ,
+o PDF usa os dados cadastrais atuais e conserva número, data, cliente e valores
+do comprovante original. Os dados gravados no histórico continuam disponíveis.
 
 Veja [Projetos e recibos pelo Dot](DOT-PROJECTS.md) para cadastro por conversa,
 edição, autorização da conexão e uso das ferramentas. A instalação comercial é
@@ -97,6 +98,8 @@ Execute o conteúdo completo de [`database/instalar-projetos.sql`](../database/i
 6. `20261015_project_collaboration.sql` — criação/edição de projetos por todos os membros e marcação direta de etapas.
 7. `20261016_project_phone.sql` — telefone do cliente e capacidade de cadastro para o atalho do WhatsApp.
 8. `20261019_project_processes.sql` — fichas dos processos internos por lista, com validação e preservação de informações nas edições por clientes antigos.
+9. `20261118115601_project_commercial.sql` — parcelas, recebimentos e recibos.
+10. `20261118130839_project_receipt_issuer.sql` — atualização cadastral do prestador nos recibos.
 
 O instalador pode ser reaplicado: preserva dados, membros, progresso, modelos e a chave de criptografia. As listas legadas só são convertidas quando `production_lists` está ausente ou nulo. A migration `20261015_team_space.sql` retira dos perfis antigos `editor` e `viewer` o acesso amplo ao `app_state` de outra conta e aplica o modelo da equipe às associações existentes.
 

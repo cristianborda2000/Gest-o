@@ -12,6 +12,7 @@
   const ownerId = () => workspace()?.ownerId();
   const role = () => workspace()?.role?.() || (workspace()?.isOwner?.() ? 'owner' : 'viewer');
   const isOwner = () => Boolean(workspace()?.isOwner?.());
+  const canManageCommercial = () => isOwner() && role() === 'owner' && commercialManageable;
   const canEdit = () => isOwner() || collaborationAvailable || ['editor', 'projects'].includes(role());
   const canEditDetails = () => isOwner() || collaborationAvailable;
   const canReveal = row => isOwner() || ['editor','projects'].includes(role()) && row.responsible_email === workspace()?.email?.()?.toLowerCase();
@@ -24,7 +25,7 @@
   let container = null, activeDialog = null, rows = [], loaded = false, loading = false;
   let generation = 0, requestSequence = 0, activeOwner = null, activeAccount = null, activeRole = null;
   let errorMessage = '', notice = '', secretSequence = 0, secretTimer = null, planningAvailable = false;
-  let collaborationAvailable = false, phoneAvailable = false, processesAvailable = false, commercialAvailable = false;
+  let collaborationAvailable = false, phoneAvailable = false, processesAvailable = false, commercialAvailable = false, commercialManageable = false;
   const pendingChanges = new Map(), expandedLists = new Map(), expandedProjects = new Map();
   const filters = { search: '', status: '', priority: 'all', order: 'priority' };
   const summary = row => root.ZamaProjectPlanning.summarize(row, today());
@@ -70,7 +71,7 @@
   function reset() {
     const previous = container;
     leave(); pendingChanges.clear(); rows = []; loaded = false; activeOwner = activeAccount = activeRole = null;
-    filters.search = filters.status = ''; filters.priority = 'all'; filters.order = 'priority'; planningAvailable = collaborationAvailable = phoneAvailable = processesAvailable = commercialAvailable = false; errorMessage = notice = '';
+    filters.search = filters.status = ''; filters.priority = 'all'; filters.order = 'priority'; planningAvailable = collaborationAvailable = phoneAvailable = processesAvailable = commercialAvailable = commercialManageable = false; errorMessage = notice = '';
     previous?.replaceChildren();
   }
   function newDialog(title, markup) {
@@ -107,6 +108,7 @@
       <div class="ceo-project-card-meta"><span class="ceo-project-status is-${row.status}"><i></i>${statuses[row.status]}</span><span class="ceo-project-total">${completion.done}/${completion.total} etapas</span></div>
       <h3><button type="button" data-project-open="${esc(row.id)}" aria-label="Abrir projeto ${esc(row.title)}">${esc(row.title)}</button></h3><p class="ceo-project-company">${esc(row.company_name || row.client_name)}</p>
       ${meter('Progresso', row.production_lists.flatMap(list => list.steps))}
+      ${canManageCommercial() && row.implementation_total_cents ? `<button type="button" class="ceo-button ceo-project-receipt-card" data-project-open="${esc(row.id)}" data-project-receipt aria-label="Gerar recibo de ${esc(row.title)}">Gerar recibo</button>` : ''}
       <button type="button" class="ceo-project-toggle" data-project-toggle="${esc(row.id)}" aria-expanded="${expanded}" aria-controls="${esc(panelId)}" aria-label="${expanded ? 'Recolher' : 'Mostrar'} informações de ${esc(row.title)}"><span>${expanded ? 'Recolher informações' : 'Ver informações'}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
       <div class="ceo-project-card-details" id="${esc(panelId)}" data-project-details="${esc(row.id)}" ${expanded ? '' : 'hidden'}>
       <section class="ceo-project-access-preview"><h4>Acessos do cliente</h4><dl><div><dt>E-mail de acesso</dt><dd>${esc(row.client_email || 'Não informado')}</dd></div><div><dt>Senha</dt><dd>${row.has_password ? 'Cadastrada' : 'Não cadastrada'}</dd></div></dl><button type="button" class="ceo-button" data-project-open="${esc(row.id)}" data-project-access>Ver dados de acesso</button></section>
@@ -178,7 +180,7 @@
         return;
       }
       const open=event.target.closest('[data-project-open]'), edit=event.target.closest('[data-project-edit-inline]'), add=event.target.closest('[data-column-add]');
-      if(open) openDetail(open.dataset.projectOpen, open.hasAttribute('data-project-access'));
+      if(open) openDetail(open.dataset.projectOpen, open.hasAttribute('data-project-receipt') ? 'receipt' : open.hasAttribute('data-project-access') ? 'access' : 'summary');
       if(edit) openEditor(edit.dataset.projectEditInline);
       if(add) openEditor(null,add.dataset.columnAdd);
       if(event.target.closest('[data-clear-project-filters]')) {filters.search=filters.status='';filters.priority='all';paint();}
@@ -300,6 +302,7 @@
       catch (error) { if (!['PGRST202','42883'].includes(error?.code)) throw error; }
       if (!current(ticket) || sequence !== requestSequence) return;
       commercialAvailable = commercialCapability?.enabled === true;
+      commercialManageable = commercialAvailable && commercialCapability?.can_manage === true;
       rows = result.map(metadata).sort((a, b) => b.updated_at.localeCompare(a.updated_at)); loaded = true;
     } catch (error) {
       if (!current(ticket) || sequence !== requestSequence) return;
@@ -567,13 +570,17 @@
       });
     });
   }
-  function openDetail(id, focusAccess = false) {
+  function openDetail(id, section = 'summary') {
     const row = rows.find(item => item.id === id); if (!row) return;
     const ticket = capture(), url = safeUrl(row.access_url);
-    const initialTab = focusAccess ? 'access' : 'summary';
-    const tabs = [['summary', 'Resumo'], ['processes', 'Processos'], ['access', 'Acessos'], ...(isOwner() && commercialAvailable ? [['payments', 'Pagamentos']] : [])];
+    const showPayments = canManageCommercial();
+    const showReceiptShortcut = showPayments && Boolean(row.implementation_total_cents);
+    let initialTab = 'summary';
+    if (section === 'access') initialTab = 'access';
+    if (section === 'receipt' && showReceiptShortcut) initialTab = 'payments';
+    const tabs = [['summary', 'Resumo'], ['processes', 'Processos'], ['access', 'Acessos'], ...(showPayments ? [['payments', 'Pagamentos']] : [])];
     const panel = name => `class="ceo-project-detail-panel" role="tabpanel" id="project-panel-${name}" aria-labelledby="project-tab-${name}" tabindex="0" ${name === initialTab ? '' : 'hidden'}`;
-    const dialog = newDialog(row.title, `<div class="ceo-project-detail-meta"><span class="ceo-project-status is-${row.status}"><i></i>${statuses[row.status]}</span><span>Prazo: ${dateLabel(row.due_date)}</span></div>
+    const dialog = newDialog(row.title, `<div class="ceo-project-detail-meta"><span class="ceo-project-status is-${row.status}"><i></i>${statuses[row.status]}</span><span>Prazo: ${dateLabel(row.due_date)}</span>${showReceiptShortcut ? '<button type="button" class="ceo-button ceo-project-receipt-detail" data-detail-receipt>Gerar recibo</button>' : ''}</div>
       <div class="ceo-project-detail-tabs" role="tablist" aria-label="Informações do projeto">${tabs.map(([name, label]) => `<button type="button" class="ceo-project-detail-tab" role="tab" id="project-tab-${name}" data-detail-tab="${name}" aria-controls="project-panel-${name}" aria-selected="${name === initialTab}" tabindex="${name === initialTab ? 0 : -1}">${label}</button>`).join('')}</div>
       <section ${panel('summary')}>
       <div class="ceo-project-overview" data-detail-overview>${projectOverview(row)}</div>
@@ -590,12 +597,12 @@
       <div class="ceo-project-secret"><label class="ceo-field">Senha<input type="password" readonly data-private-value aria-label="Senha do cliente" placeholder="${row.has_password ? '••••••••••••' : 'Não cadastrada'}" autocomplete="off"></label>${row.has_password && canReveal(row) ? '<button class="ceo-button" type="button" data-reveal aria-pressed="false">Mostrar senha</button>' : ''}</div><p class="ceo-project-secret-note">A senha é reservada ao administrador e ao responsável atribuído, e é ocultada ao sair desta aba.</p></section>
       ${isOwner() && row.responsible_email ? `<section class="ceo-project-invite"><h3>Acesso do responsável</h3><p>Crie ou gerencie o acesso de <strong>${esc(row.responsible_email)}</strong> aos projetos desta empresa.</p><button type="button" class="ceo-button" data-project-invite>Gerenciar acesso do responsável</button></section>` : ''}
       </section>
-      ${isOwner() && commercialAvailable ? `<section ${panel('payments')}><div data-project-payments></div></section>` : ''}
+      ${showPayments ? `<section ${panel('payments')}><div data-project-payments></div></section>` : ''}
       <p class="ceo-form-error" data-dialog-error role="alert" hidden></p><footer class="ceo-project-dialog-footer">${isOwner() && !row.implementation_total_cents ? '<button type="button" class="ceo-button danger" data-project-delete>Excluir projeto</button>' : ''}<div><button type="button" class="ceo-button" data-close>Fechar</button>${canEdit() ? `<button type="button" class="ceo-button primary" data-project-edit ${pendingChanges.has(row.id) ? 'disabled' : ''}>${canEditDetails() ? 'Editar projeto' : 'Atualizar andamento'}</button>` : ''}</div></footer>`);
     bindDetailTabs(dialog);
-    if (isOwner() && commercialAvailable) root.ZamaProjectPayments.mount({
+    const payments = showPayments ? root.ZamaProjectPayments.mount({
       host: dialog.querySelector('[data-project-payments]'), project: row, owner: ticket.owner, rpc, client, today,
-      valid: () => dialogCurrent(ticket, dialog) && isOwner(),
+      valid: () => dialogCurrent(ticket, dialog) && canManageCommercial(),
       getProject: () => rows.find(item => item.id === row.id), canRecord: () => !pendingChanges.has(row.id),
       onSaved: async value => {
         if (!dialogCurrent(ticket, dialog)) return;
@@ -605,7 +612,15 @@
           try { await refreshProjectFinancialState(); } catch { /* The receipt is already saved. */ }
         }
       }
+    }) : null;
+    dialog.querySelector('[data-detail-receipt]')?.addEventListener('click', () => {
+      if (!dialogCurrent(ticket, dialog) || !canManageCommercial()) return;
+      const paymentsTab = dialog.querySelector('[data-detail-tab="payments"]');
+      paymentsTab.click();
+      paymentsTab.focus();
+      void payments.generateReceipt();
     });
+    if (initialTab === 'payments') void payments.generateReceipt();
     dialog.querySelector('[data-detail-tracks]').addEventListener('change',quickChange);
     dialog.querySelector('[data-project-edit]')?.addEventListener('click', () => { if (dialogCurrent(ticket, dialog)) openEditor(id); });
     dialog.querySelector('[data-project-delete]')?.addEventListener('click', () => { if (dialogCurrent(ticket, dialog)) openDelete(row); });
@@ -630,7 +645,7 @@
     dialog.querySelector('[data-project-invite]')?.addEventListener('click', () => {
       if (dialogCurrent(ticket, dialog) && isOwner()) openTeamAccess(row.responsible_email);
     });
-    if (focusAccess) {
+    if (section === 'access') {
       const access = dialog.querySelector('.ceo-project-credentials');
       access.tabIndex = -1;
       access.focus({ preventScroll: true });
@@ -690,7 +705,7 @@
       <label class="ceo-field">Notas e próximos passos<textarea name="notes" rows="4" maxlength="10000" placeholder="Registre decisões, contexto e próximos passos da equipe.">${esc(row.notes)}</textarea></label>
       <p class="ceo-form-error" data-dialog-error role="alert" hidden></p><footer class="ceo-project-dialog-footer ceo-dialog-actions"><span>As alterações são salvas neste projeto.</span><div><button type="button" class="ceo-button" data-close>Cancelar</button><button type="submit" class="ceo-button primary">${id ? 'Salvar alterações' : 'Criar projeto'}</button></div></footer></form>`);
     const form = dialog.querySelector('form');
-    if (isOwner() && commercialAvailable) setupCommercialEditor(form, row, !id);
+    if (canManageCommercial()) setupCommercialEditor(form, row, !id);
     if (isOwner() && planningAvailable) setupTemplates(form, ticket, dialog);
     syncListControls(form);
     form.querySelector('[name="remove_password"]')?.addEventListener('change', event => {
@@ -775,7 +790,7 @@
       }
       if (canEditDetails()) {
         ['title', 'client_name', 'company_name', 'client_email', 'access_url', 'responsible_name', 'responsible_email', 'due_date'].forEach(key => { project[key] = form.elements[key].value.trim(); });
-        if (isOwner() && commercialAvailable) {
+        if (canManageCommercial()) {
           project.title ||= `Implementação · ${project.company_name}`.slice(0, 180);
           project.client_name ||= project.company_name;
           const value = form.elements.implementation_value.value.trim();
@@ -803,7 +818,7 @@
         delete project.password;
         if (!current(ticket)) return;
         const saved = metadata(result); rows = [saved, ...rows.filter(item => item.id !== saved.id)];
-        if (isOwner() && commercialAvailable && saved.implementation_total_cents && typeof refreshProjectFinancialState === 'function') {
+        if (canManageCommercial() && saved.implementation_total_cents && typeof refreshProjectFinancialState === 'function') {
           try { await refreshProjectFinancialState(); } catch { /* The project is already saved. */ }
           if (!current(ticket)) return;
         }
