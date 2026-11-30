@@ -12,8 +12,10 @@ function createPrivateMcpHandler({env=process.env,client}={}) {
   if(resource.protocol!=='https:'||resource.origin!==appOrigin.origin||appOrigin.origin!==env.APP_ORIGIN||resource.search||resource.hash||resource.username||resource.password)throw new Error();
   const db=client||createClient(env.SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
   const config={enabled:true,directExpensesEnabled:env.DOT_DIRECT_EXPENSES_ENABLED==='true',agendaCancelEnabled:env.DOT_AGENDA_CANCEL_ENABLED==='true',projectsEnabled:env.DOT_PROJECTS_ENABLED==='true',ownerId:env.DOT_OWNER_ID,clientId:env.DOT_MCP_CLIENT_ID,resource:env.DOT_MCP_RESOURCE,appOrigin:env.APP_ORIGIN,allowedOrigins:[env.APP_ORIGIN]};
-  if(oauthConfiguration(env)) config.oauthMetadata=`${config.appOrigin}/.well-known/oauth-protected-resource`;
-  const authenticate=createApiKeyAuthenticator({store:createGrantStore(db),ownerId:config.ownerId,clientId:config.clientId,resource:config.resource});
+  const oauth=oauthConfiguration(env);
+  if(oauth) config.oauthMetadata=`${config.appOrigin}/.well-known/oauth-protected-resource`;
+  if(oauth?.refreshV2Enabled) config.sakiClientId=oauth.sakiClientId;
+  const authenticate=createApiKeyAuthenticator({store:createGrantStore(db),ownerId:config.ownerId,clientId:config.clientId,sakiClientId:config.sakiClientId,resource:config.resource});
   return createMcpHandler({config,authenticate,repositoryFactory:principal=>createGuardedRepository(db,principal)});
  }catch{return createMcpHandler();}
 }

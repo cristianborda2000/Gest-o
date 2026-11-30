@@ -41,6 +41,21 @@ série de reuniões semanais com João”. Se houver mais de um resultado possí
 o Dot deve pedir esclarecimento antes de agir. Cancelar um item concreto exige
 esse pedido; testes usam somente registros fictícios locais.
 
+## Consultar a agenda com o Saki
+
+A conexão do Saki usa um cliente OAuth público separado e recebe somente a
+ferramenta `get_agenda`. O titular da conta concede acesso pela página do ZAM4.
+
+Para disponibilizar o cliente, aplique a migração `dot_saki_agenda_oauth` antes
+de configurar `DOT_SAKI_CLIENT_ID` na hospedagem. Use um identificador público
+distinto de `DOT_MCP_CLIENT_ID` e mantenha a renovação OAuth V2 ativa. O retorno
+do Saki é fixo em `http://127.0.0.1:8765/zam4/callback`, no computador que iniciou
+a autorização.
+
+No Saki, configure `SAKI_ZAM4_CLIENT_ID` com o mesmo identificador. Confira com
+`saki_usb.py --testar-zam4` e autorize no navegador. O teste confere o catálogo
+de ferramentas. Para conversar e consultar a agenda, use `saki_usb.py --zam4`.
+
 ## Publicação e regressão de 11/11/2026
 
 Uma publicação pelo Git substituiu código OAuth V2 publicado anteriormente por

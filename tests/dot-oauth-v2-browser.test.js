@@ -138,3 +138,34 @@ test('stale policy rejection and auth changes require explicit reload without au
   assert.equal(await f.page.locator('#direct-consent').isDisabled(), true);
   assert.equal(f.state.posts.length, 1);
 });
+
+
+test('Saki consent offers only reading the agenda and uses the fixed local callback', async t => {
+  const f = await fixture(t);
+  f.state.metadata = {
+    ...v2Metadata,
+    zama_saki_client_id: 'saki-desktop',
+    scopes_supported: ['zama:private', 'zama:expenses:write', 'zama:agenda:cancel', 'zama:projects:write'],
+  };
+  const sakiParams = { client_id: 'saki-desktop', redirect_uri: 'http://127.0.0.1:8765/zam4/callback' };
+  await f.open(sakiParams); await f.ready();
+  assert.equal(await f.page.locator('h1').textContent(), 'Autorizar o Saki');
+  assert.match(await f.page.locator('#permissions').textContent(), /consultar a sua agenda/);
+  for (const option of ['direct-option', 'agenda-cancel-option', 'projects-option']) {
+    assert.equal(await f.page.locator('#' + option).isVisible(), false);
+  }
+  assert.equal(f.state.posts.length, 0);
+  await f.page.locator('#allow').click(); await f.failed();
+  assert.equal(f.state.posts.length, 1);
+  assert.equal(f.state.posts[0].allow_refresh, true);
+  for (const key of ['consent_direct', 'consent_agenda_cancel', 'consent_projects']) {
+    assert.equal(f.state.posts[0][key], false);
+  }
+
+  for (const override of [{ redirect_uri: 'http://127.0.0.1:8766/zam4/callback' }, { scope: 'zama:private zama:projects:write' }]) {
+    await f.open({ ...sakiParams, ...override });
+    await f.page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Não foi possível'));
+    assert.equal(await f.page.locator('#allow').isDisabled(), true);
+  }
+  assert.equal(f.state.posts.length, 1);
+});

@@ -2,11 +2,13 @@
 // Stateless Streamable HTTP JSON-response subset; authentication is supplied by the private runtime.
 const { z } = require('zod');
 const { createService, definitions } = require('./service');
+const { agendaOnly, validSakiClient } = require('./api-key-auth');
 const Projects = require('./projects');
 const { JarvisError } = require('../jarvis/errors');
 const { readJsonBody } = require('../http/read-json-body');
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const instructions = 'Crie registros apenas mediante pedido explícito. Para cancelar agenda, consulte get_agenda, identifique o ID e a data original; se houver ambiguidade, pergunte. cancel_agenda_event mantém histórico; em recorrências, cancele só a ocorrência indicada, salvo pedido explícito de toda a série. Cancelar não envia mensagens aos participantes. record_expense exige status paid/pending explícito; se ausente, pergunte. Não há teto comercial. Repetições usam o mesmo request_id; repeat_of apenas para outra despesa idêntica solicitada. prepare_expense mantém propostas: entregue confirmation_url e nunca confirme pelo usuário. Projetos: consulte list_projects/get_project antes de editar e use IDs e revisão reais. Cadastro exige empresa, e-mail, contato, valor e vencimento do saldo. Criar ou concluir projeto não significa pagamento. Só registre parcela recebida após declaração explícita do usuário e entregue receipt_url. Não envia recibos a terceiros. Preserve request_id e argumentos após resultado incerto. reminder_minutes:60 não garante entrega. Não solicite credenciais no chat.';
+const sakiInstructions = 'Consulte a agenda ZAM4 pelo get_agenda. Datas e horários usam America/Sao_Paulo.';
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fail = (status, code, message) => { throw new JarvisError(message, status, code); };
 function createMcpHandler({ config = {}, authenticate, repositoryFactory, clock = () => new Date() } = {}) {
@@ -21,7 +23,8 @@ function createMcpHandler({ config = {}, authenticate, repositoryFactory, clock 
       let resource, origin;
       try { resource = new URL(config.resource); origin = new URL(config.appOrigin); } catch { fail(503, 'NOT_CONFIGURED', 'Invalid configuration.'); }
       const local = config.localTest === true && resource.protocol === 'http:' && resource.hostname === '127.0.0.1';
-      if ((!local && resource.protocol !== 'https:') || resource.username || resource.password || resource.search || resource.hash || origin.protocol !== 'https:' || origin.origin !== config.appOrigin || !z.uuid().safeParse(config.ownerId).success || !config.clientId) fail(503, 'NOT_CONFIGURED', 'Invalid configuration.');
+      if ((!local && resource.protocol !== 'https:') || resource.username || resource.password || resource.search || resource.hash || origin.protocol !== 'https:' || origin.origin !== config.appOrigin || !z.uuid().safeParse(config.ownerId).success || !config.clientId ||
+          (config.sakiClientId !== undefined && !validSakiClient(config.sakiClientId, config.clientId))) fail(503, 'NOT_CONFIGURED', 'Invalid configuration.');
       if (req.headers.host !== resource.host) fail(403, 'FORBIDDEN', 'Host not allowed.');
       if (req.url !== resource.pathname) fail(404, 'NOT_FOUND', 'Endpoint not found.');
       if (req.headers.origin && !(config.allowedOrigins || []).includes(req.headers.origin)) fail(403, 'FORBIDDEN', 'Origin not allowed.');
@@ -31,7 +34,9 @@ function createMcpHandler({ config = {}, authenticate, repositoryFactory, clock 
       // Do not accept a Supabase account token as a plugin credential.
       let principal; try { principal = await authenticate(token, { resource: config.resource }); } catch { fail(401, 'UNAUTHORIZED', 'Connection invalid.'); }
       if (!principal || principal.active !== true || !Number.isFinite(principal.expiresAt) || principal.expiresAt <= clock().getTime() || principal.audience !== config.resource) fail(401, 'UNAUTHORIZED', 'Connection invalid or expired.');
-      if (principal.userId !== config.ownerId || principal.clientId !== config.clientId || !Array.isArray(principal.allowedTools)) fail(403, 'FORBIDDEN', 'Connection not authorized.');
+      const isSaki = config.sakiClientId !== undefined && principal.clientId === config.sakiClientId;
+      if (principal.userId !== config.ownerId || (principal.clientId !== config.clientId && !isSaki) ||
+          !Array.isArray(principal.allowedTools) || (isSaki && !agendaOnly(principal.allowedTools))) fail(403, 'FORBIDDEN', 'Connection not authorized.');
       const repository = await repositoryFactory(principal);
       if (repository.userId !== config.ownerId) fail(403, 'FORBIDDEN', 'Account not authorized.');
       await repository.consumeRate('dot', 60, 60);
@@ -50,11 +55,13 @@ function createMcpHandler({ config = {}, authenticate, repositoryFactory, clock 
       const params = message.params || {};
       if (message.method === 'initialize') {
         if (typeof params.protocolVersion !== 'string' || !object(params.capabilities) || !object(params.clientInfo) || typeof params.clientInfo.name !== 'string' || typeof params.clientInfo.version !== 'string') return rpcError(200, -32602, 'Invalid initialization');
-        return result({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0], capabilities: { tools: {} }, serverInfo: { name: 'zama-private-remote', version: '0.7.0' }, instructions });
+        return result({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0], capabilities: { tools: {} }, serverInfo: { name: 'zama-private-remote', version: '0.7.0' }, instructions: isSaki ? sakiInstructions : instructions });
       }
       if (message.method === 'ping') return result({});
       const extraScopes = { record_expense: 'zama:expenses:write', cancel_agenda_event: 'zama:agenda:cancel', ...Object.fromEntries(Projects.names.map(name => [name, Projects.scope])) };
-      const catalog = definitions({includeDirect:config.directExpensesEnabled===true,includeAgendaCancel:config.agendaCancelEnabled===true,includeProjects:config.projectsEnabled===true}).filter(tool => principal.allowedTools.includes(tool.name) || (config.oauthMetadata && extraScopes[tool.name])).map(tool => {
+      const catalog = definitions({includeDirect:config.directExpensesEnabled===true,includeAgendaCancel:config.agendaCancelEnabled===true,includeProjects:config.projectsEnabled===true}).filter(tool => isSaki
+        ? tool.name === 'get_agenda'
+        : principal.allowedTools.includes(tool.name) || (config.oauthMetadata && extraScopes[tool.name])).map(tool => {
         if (!config.oauthMetadata) return tool;
         const securitySchemes = [{type:'oauth2',scopes:['zama:private', ...(extraScopes[tool.name] ? [extraScopes[tool.name]] : [])]}];
         return {...tool,securitySchemes,_meta:{securitySchemes}};

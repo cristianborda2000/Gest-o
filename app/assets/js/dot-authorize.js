@@ -3,12 +3,18 @@
   'use strict';
   const el = id => document.getElementById(id), params = new URLSearchParams(location.search);
   const config = window.ZAMA_CONFIG || {};
+  const sakiRedirect = 'http://127.0.0.1:8765/zam4/callback';
+  let isSaki = false;
   let session = null, busy = false, loading = false, canConsentDirect = false, canConsentAgendaCancel = false, canConsentProjects = false, allowRefreshV2 = false;
   const requestedDirect = (params.get('scope') || '').split(' ').includes('zama:expenses:write');
   const requestedAgendaCancel = (params.get('scope') || '').split(' ').includes('zama:agenda:cancel');
   const requestedProjects = (params.get('scope') || '').split(' ').includes('zama:projects:write');
   const basePermissions = el('permissions').textContent;
   const updatePermissions = () => {
+    if (isSaki) {
+      el('permissions').textContent = 'Esta conexão permite ao Saki consultar a sua agenda do ZAM4. O Saki lê os títulos e horários dos itens que você pedir.';
+      return;
+    }
     el('permissions').textContent = requestedDirect || (canConsentDirect && el('direct-consent').checked)
       ? 'Além das permissões básicas, esta conexão poderá registrar diretamente despesas solicitadas por você, sem confirmação por lançamento. Pago ou pendente deve estar explícito; quando não estiver, o dot deverá perguntar. Sem teto comercial de valor. Não efetua pagamentos nem transferências. Propostas continuam exigindo confirmação.'
       : basePermissions;
@@ -42,17 +48,25 @@
         ? 'A conexão será renovada automaticamente durante o uso. Cada token de acesso dura uma hora. Após 30 dias sem uso, revogação ou falha de segurança, poderá ser necessário autorizar novamente. Uma renovação válida reinicia o prazo de inatividade, sem prazo absoluto adicional.'
         : 'O acesso dura uma hora. Após expirar, será necessário conectar novamente.';
     }
+    const sakiClientId = metadata.zama_saki_client_id;
+    isSaki = typeof sakiClientId === 'string' && sakiClientId === params.get('client_id');
+    if (isSaki) {
+      if (!allowRefreshV2 || params.get('redirect_uri') !== sakiRedirect || params.get('scope') !== 'zama:private') throw Error('Pedido do Saki inválido.');
+      el('authorization-title').textContent = 'Autorizar o Saki';
+      el('destination').textContent = 'Aplicativo: Saki';
+      el('connection-lifetime').textContent = 'A autorização vale durante a sessão do Saki. O acesso dura até uma hora e pode ser renovado durante as consultas, respeitando os prazos do ZAM4.';
+    }
     const scopes = metadata.scopes_supported;
     if (scopes !== undefined && (!Array.isArray(scopes) || scopes.some(value => typeof value !== 'string') || new Set(scopes).size !== scopes.length)) throw Error('Permissões inválidas.');
     if (requestedAgendaCancel && scopes?.includes('zama:agenda:cancel') !== true) throw Error('Permissão de cancelamento indisponível.');
     if (requestedProjects && scopes?.includes('zama:projects:write') !== true) throw Error('Permissão de projetos indisponível.');
-    canConsentDirect = !requestedDirect && scopes?.includes('zama:expenses:write') === true;
+    canConsentDirect = !isSaki && !requestedDirect && scopes?.includes('zama:expenses:write') === true;
     el('direct-option').hidden = !canConsentDirect;
     if (!canConsentDirect) el('direct-consent').checked = false;
-    canConsentAgendaCancel = !requestedAgendaCancel && scopes?.includes('zama:agenda:cancel') === true;
+    canConsentAgendaCancel = !isSaki && !requestedAgendaCancel && scopes?.includes('zama:agenda:cancel') === true;
     el('agenda-cancel-option').hidden = !canConsentAgendaCancel;
     if (!canConsentAgendaCancel) el('agenda-cancel-consent').checked = false;
-    canConsentProjects = !requestedProjects && scopes?.includes('zama:projects:write') === true;
+    canConsentProjects = !isSaki && !requestedProjects && scopes?.includes('zama:projects:write') === true;
     el('projects-option').hidden = !canConsentProjects;
     if (!canConsentProjects) el('projects-consent').checked = false;
     updatePermissions();
@@ -81,7 +95,7 @@
       if(error || !data.session || data.session.user.id !== session.user.id) throw Error('Sessão alterada. Verifique o login novamente.');
       const response=await fetch('/api/dot-oauth/consent',{method:'POST',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json',Authorization:`Bearer ${data.session.access_token}`},body:JSON.stringify({request:Object.fromEntries(params),approve,consent_direct:approve && canConsentDirect && el('direct-consent').checked,consent_agenda_cancel:approve && canConsentAgendaCancel && el('agenda-cancel-consent').checked,consent_projects:approve && canConsentProjects && el('projects-consent').checked,...(approve && allowRefreshV2 ? {allow_refresh:true} : {})})});
       const body=await response.json();
-      if(!response.ok) throw Error('Não foi possível autorizar. Confira a conta proprietária e reinicie a conexão pelo ChatGPT.');
+      if(!response.ok) throw Error('Não foi possível autorizar. Confira a conta proprietária e reinicie a conexão pelo aplicativo.');
       const target=new URL(body.redirect),expected=new URL(params.get('redirect_uri'));
       if(target.origin!==expected.origin || target.pathname!==expected.pathname || target.hash || target.searchParams.get('state')!==params.get('state') || target.searchParams.get('iss')!==location.origin) throw Error('Resposta de autorização inválida.');
       location.replace(target.href);
